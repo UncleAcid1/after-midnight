@@ -91,11 +91,15 @@ atari2600/
 
 ## Update (blocker work)
 
-* `rc_decode` no longer divides: a 12-step shift-and-subtract loop (RC_TOT_BITS) replaces `(code-low)/range`.
+* `rc_decode` no longer divides: the symbol search compares `cum * range` with `code - low` (one multiply per step).
 * Context lookup uses a 4096-entry hash table in ROM (`g_ctxHash`, made by `build_data.py`, 8 KB; RAM had no room)
   instead of a binary search over 1,767 keys.
+* Measured with qemu-arm (Thumb, -O2, one instruction per block): the worst room load (mansion 21, room 15,
+  the room with the largest reference + own data) went from 1,314,801 to 409,027 ARM instructions; a typical
+  room is about 200k. Stella's limit is 500,000 per CALLFN, so the update call that loads a room has ~90k left
+  for the rest. Forcing `rc_decode` inline made it slower (511k: Thumb runs out of registers).
 * Host check: all 3,003 rooms decode byte-for-byte the same as with the old decoder
   (`gcc -Isrc -Isrc/arm -Ibuild/gen tools/host_test.c src/arm/data.c build/gen/mansion_data.c`).
 * Not yet confirmed in Stella: the cloud machine's Ubuntu Stella 6.7.1 shows only black, even on the title
-  screen, so it can't be used; a current Stella (7.x) is needed. If the room load still exceeds the limit,
+  screen (probably no 32 KB CDFJ+ RAM in that version), so it can't be used; a current Stella (7.x) is needed. If the room load still exceeds the limit,
   do option 2 (decode over several frames, cache the reference grid).

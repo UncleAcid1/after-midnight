@@ -36,18 +36,13 @@ static unsigned rc_decode(RC *r, unsigned model)
 
     r->range >>= RC_TOT_BITS;
     if (last - first > 1) {
-        /* v = (code - low) / range, at most TOTAL-1: a shift-and-subtract
-         * loop over RC_TOT_BITS bits instead of a full 32-bit divide */
-        u32 x = r->code - r->low, v = 0;
-        for (int b = RC_TOT_BITS - 1; b >= 0; b--) {
-            u32 t = r->range << b;
-            if (x >= t) { x -= t; v |= 1u << b; }
-        }
-        /* binary search for the last pair with cum <= v */
+        /* binary search for the last pair with cum * range <= code - low:
+         * multiplies instead of dividing to get the target frequency */
+        u32 x = r->code - r->low, rg = r->range;
         unsigned lo = first, hi = last - 1;
         while (lo < hi) {
             unsigned mid = (lo + hi + 1) >> 1;
-            if (g_pairCum[mid] <= v) lo = mid; else hi = mid - 1;
+            if (g_pairCum[mid] * rg <= x) lo = mid; else hi = mid - 1;
         }
         i = lo;
     }
