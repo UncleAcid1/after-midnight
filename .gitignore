@@ -11,3 +11,7 @@ dist/
 *.key
 *.pem
 .mmhd-server.conf
+
+# Atari 2600 port: test builds
+atari2600/build-test/
+atari2600/build-host/
