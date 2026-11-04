@@ -87,3 +87,15 @@ atari2600/
    (AtariAge, needs a login) is needed for Melody/Encore boards; document this in a README.
 6. Credit Vern Jensen as creator, and Thom Yorke (UncleAcid1) as owner. Never write the owner's
    real name (see ../CLAUDE.md).
+
+
+## Update (blocker work)
+
+* `rc_decode` no longer divides: a 12-step shift-and-subtract loop (RC_TOT_BITS) replaces `(code-low)/range`.
+* Context lookup uses a 4096-entry hash table in ROM (`g_ctxHash`, made by `build_data.py`, 8 KB; RAM had no room)
+  instead of a binary search over 1,767 keys.
+* Host check: all 3,003 rooms decode byte-for-byte the same as with the old decoder
+  (`gcc -Isrc -Isrc/arm -Ibuild/gen tools/host_test.c src/arm/data.c build/gen/mansion_data.c`).
+* Not yet confirmed in Stella: the cloud machine's Ubuntu Stella 6.7.1 shows only black, even on the title
+  screen, so it can't be used; a current Stella (7.x) is needed. If the room load still exceeds the limit,
+  do option 2 (decode over several frames, cache the reference grid).

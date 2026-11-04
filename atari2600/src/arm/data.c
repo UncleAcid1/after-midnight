@@ -36,9 +36,13 @@ static unsigned rc_decode(RC *r, unsigned model)
 
     r->range >>= RC_TOT_BITS;
     if (last - first > 1) {
-        u32 v = (r->code - r->low) / r->range;
-        if (v > TOTAL - 1)
-            v = TOTAL - 1;
+        /* v = (code - low) / range, at most TOTAL-1: a shift-and-subtract
+         * loop over RC_TOT_BITS bits instead of a full 32-bit divide */
+        u32 x = r->code - r->low, v = 0;
+        for (int b = RC_TOT_BITS - 1; b >= 0; b--) {
+            u32 t = r->range << b;
+            if (x >= t) { x -= t; v |= 1u << b; }
+        }
         /* binary search for the last pair with cum <= v */
         unsigned lo = first, hi = last - 1;
         while (lo < hi) {
@@ -105,16 +109,24 @@ static void room_offsets(unsigned mansion, unsigned index, u32 *gOff, u32 *oOff)
 
 /* ------------------------------------------------------------ decoding */
 
+/* context lookup: an open-addressing hash table made by build_data.py
+ * (a binary search per cell was too slow: ~2,000 cells per room load) */
+#define CTX_HASH_SIZE (1u << CTX_HASH_BITS)
+
+static inline unsigned ctx_hash(u32 key)
+{
+    return (key * 2654435761u) >> (32 - CTX_HASH_BITS);
+}
+
 static int ctx_find(u32 key)
 {
-    int lo = 0, hi = NUM_CTX - 1;
-    while (lo <= hi) {
-        int mid = (lo + hi) >> 1;
-        u32 k = g_ctxKeys[mid];
-        if (k == key) return mid;
-        if (k < key) lo = mid + 1; else hi = mid - 1;
+    unsigned h = ctx_hash(key);
+    for (;;) {
+        unsigned e = g_ctxHash[h];
+        if (!e) return -1;
+        if (g_ctxKeys[e - 1] == key) return (int)e - 1;
+        h = (h + 1) & (CTX_HASH_SIZE - 1);
     }
-    return -1;
 }
 
 static void decode_grid(u8 *g, const u8 *ref, const u8 *code, unsigned len)
