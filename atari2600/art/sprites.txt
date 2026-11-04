@@ -1,0 +1,825 @@
+# Midnight Mansion 2600 - sprite art.
+# Each sprite: "sprite <name>", then one row per scanline: 8 pixels (X = on)
+# and the NTSC colour of that line (hex), then "end". Sprites face right;
+# the ARM mirrors them for left. tools/art2c.py turns this into C.
+
+# ---------------------------------------------------------------- Jack
+sprite jack_stand
+...XXX.. 1E
+..XXXXX. 1C
+XXXXXXXX 1A
+.XXXXXX. 2A
+..XXXXX. 3E
+..XXXX.. 3C
+..XXXX.. 44
+.XXXXXX. 86
+XXXXXXXX 84
+X.XXXX.X 84
+X.XXXX.X 82
+..XXXX.. F2
+..XXXX.. E6
+..XX.XX. E4
+..XX.XX. E4
+..XX.XX. E2
+..XX.XX. F4
+.XXX.XXX F2
+end
+
+sprite jack_walk1
+...XXX.. 1E
+..XXXXX. 1C
+XXXXXXXX 1A
+.XXXXXX. 2A
+..XXXXX. 3E
+..XXXX.. 3C
+..XXXX.. 44
+.XXXXXX. 86
+XXXXXXX. 84
+..XXXXX. 84
+..XXXXX. 82
+..XXXX.. F2
+..XXXX.. E6
+.XX..XX. E4
+.XX...XX E4
+XX....XX E2
+X......X F4
+XX.....X F2
+end
+
+sprite jack_walk2
+...XXX.. 1E
+..XXXXX. 1C
+XXXXXXXX 1A
+.XXXXXX. 2A
+..XXXXX. 3E
+..XXXX.. 3C
+..XXXX.. 44
+.XXXXXX. 86
+.XXXXXX. 84
+.XXXXX.. 84
+..XXXX.. 82
+..XXXX.. F2
+..XXXX.. E6
+..XXX... E4
+..XXX... E4
+..XXX... E2
+..XXX... F4
+..XXXX.. F2
+end
+
+sprite jack_walk3
+...XXX.. 1E
+..XXXXX. 1C
+XXXXXXXX 1A
+.XXXXXX. 2A
+..XXXXX. 3E
+..XXXX.. 3C
+..XXXX.. 44
+.XXXXXX. 86
+.XXXXXXX 84
+.XXXXX.. 84
+.XXXXX.. 82
+..XXXX.. F2
+..XXXX.. E6
+.XX..XX. E4
+XX...XX. E4
+XX....XX E2
+X......X F4
+X.....XX F2
+end
+
+sprite jack_jump
+...XXX.. 1E
+..XXXXX. 1C
+XXXXXXXX 1A
+.XXXXXX. 2A
+..XXXXX. 3E
+X.XXXX.X 3C
+X.XXXX.X 44
+XXXXXXXX 86
+.XXXXXX. 84
+..XXXX.. 84
+..XXXX.. 82
+..XXXX.. F2
+.XXXXXX. E6
+XX....XX E4
+X......X E4
+XX....XX F2
+end
+
+sprite jack_fall
+X..XXX.X 1E
+X.XXXXXX 1C
+XXXXXXXX 1A
+XXXXXXX. 2A
+X.XXXXXX 3E
+X.XXXX.X 3C
+X.XXXX.X 44
+XXXXXXXX 86
+.XXXXXX. 84
+..XXXX.. 84
+..XXXX.. 82
+..XXXX.. F2
+..XXXX.. E6
+.XX..XX. E4
+.XX..XX. E4
+XX....XX E2
+XX....XX F2
+end
+
+sprite jack_climb1
+..XXXX.. 1E
+.XXXXXX. 1C
+XXXXXXXX 1A
+.XXXXXX. 2A
+.XXXXXX. 2A
+X.XXXX.. 3C
+X.XXXX.. 44
+XXXXXXX. 86
+.XXXXXX. 84
+..XXXXXX 84
+..XXXX.X 82
+..XXXX.. F2
+..XXXX.. E6
+..XX.XX. E4
+..XX.XX. E4
+..XX..XX E2
+..XX..XX F4
+.XXX.... F2
+end
+
+sprite jack_climb2
+..XXXX.. 1E
+.XXXXXX. 1C
+XXXXXXXX 1A
+.XXXXXX. 2A
+.XXXXXX. 2A
+..XXXX.X 3C
+..XXXX.X 44
+.XXXXXXX 86
+.XXXXXX. 84
+XXXXXX.. 84
+X.XXXX.. 82
+..XXXX.. F2
+..XXXX.. E6
+.XX.XX.. E4
+.XX.XX.. E4
+XX..XX.. E2
+XX..XX.. F4
+....XXX. F2
+end
+
+sprite jack_pull
+...XXX.. 1E
+..XXXXX. 1C
+XXXXXXXX 1A
+.XXXXXX. 2A
+..XXXXX. 3E
+..XXXX.. 3C
+..XXXX.. 44
+.XXXXXXX 86
+XXXXXX.X 84
+..XXXX.X 84
+..XXXX.X 82
+..XXXX.. F2
+..XXXX.. E6
+..XX.XX. E4
+.XX..XX. E4
+.XX...XX E2
+XX....XX F4
+XX....XX F2
+end
+
+sprite jack_pushup
+........ 00
+........ 00
+........ 00
+........ 00
+........ 00
+........ 00
+........ 00
+........ 00
+........ 00
+........ 00
+...XXX.. 1E
+XXXXXXXX 1A
+XXXXXX.. 2A
+.XXXXXXX 86
+XXXXXXXX 84
+XX.XXXXX E6
+X.X.X..X E4
+.X.X.X.X F2
+end
+
+sprite jack_skel
+...XXX.. 0E
+..XXXXX. 0E
+..X.X.X. 0C
+..XXXXX. 0E
+...X.X.. 0C
+....X... 0A
+.XXXXXX. 0E
+X..X...X 0C
+.XXXXXX. 0E
+X..X...X 0C
+.XXXXXX. 0E
+...XX... 0C
+..XXXX.. 0E
+..X..X.. 0C
+..X..X.. 0C
+..X..X.. 0A
+..X..X.. 0C
+.XX..XX. 0E
+end
+
+sprite bones
+........ 00
+........ 00
+........ 00
+........ 00
+........ 00
+........ 00
+........ 00
+........ 00
+........ 00
+........ 00
+........ 00
+........ 00
+...XXX.. 0E
+..X.X.X. 0C
+X.XXXXX. 0E
+.X.X.X.X 0C
+XXXXXXXX 0A
+X.X.XX.X 08
+end
+
+sprite jack_stone
+...XXX.. 0A
+..XXXXX. 08
+XXXXXXXX 0A
+.XXXXXX. 06
+..XXXXX. 08
+..XXXX.. 06
+..XXXX.. 08
+.XXXXXX. 0A
+XXXXXXXX 08
+X.XXXX.X 06
+X.XXXX.X 08
+..XXXX.. 06
+..XXXX.. 08
+..XX.XX. 0A
+..XX.XX. 08
+..XX.XX. 06
+..XX.XX. 08
+.XXX.XXX 06
+end
+
+sprite rubble
+........ 00
+........ 00
+........ 00
+........ 00
+........ 00
+........ 00
+........ 00
+........ 00
+........ 00
+........ 00
+........ 00
+........ 00
+........ 00
+...XX... 08
+..XXXX.. 0A
+.XX.XXX. 08
+XXXXXXX. 06
+XXX.XXXX 04
+end
+
+# ---------------------------------------------------------------- enemies
+sprite skullspider1
+..XXXX.. 0E
+.XXXXXX. 0E
+.X..X..X 0C
+.XXXXXX. 0E
+..X.X.X. 0A
+X.XXXX.X 46
+.XXXXXX. 44
+X.XXXX.X 42
+.X.XX.X. 42
+X.X..X.X 40
+end
+sprite skullspider2
+..XXXX.. 0E
+.XXXXXX. 0E
+.X..X..X 0C
+.XXXXXX. 0E
+..X.X.X. 0A
+.XXXXXX. 46
+X.XXXX.X 44
+.XXXXXX. 42
+X.X..X.X 42
+.X....X. 40
+end
+
+sprite scorpion1
+.XX..... 26
+X..X.... 26
+X...X... 24
+.X..X... 24
+....X..X 22
+..XXXXX. 24
+.XXXXXXX 26
+XXXXXXX. 24
+X.X.X.X. 22
+.X.X.X.X 20
+end
+sprite scorpion2
+..XX.... 26
+.X..X... 26
+X...X... 24
+X...X... 24
+.X..X.X. 22
+..XXXXX. 24
+.XXXXXXX 26
+XXXXXXX. 24
+.X.X.X.X 22
+X.X.X.X. 20
+end
+
+sprite eyeball1
+..XXXX.. 0E
+.XXXXXX. 0E
+XXXXXXXX 0C
+XXX..XXX 84
+XX.XX.XX 82
+XX.XX.XX 80
+XXX..XXX 84
+XXXXXXXX 0C
+.XXXXXX. 4A
+..XXXX.. 48
+end
+sprite eyeball2
+........ 00
+........ 00
+..XXXX.. 0E
+.XXXXXX. 0C
+XXXXXXXX 0E
+XXX..XXX 84
+XX.XX.XX 80
+XXXXXXXX 0C
+XXXXXXXX 4A
+.XXXXXX. 48
+end
+
+sprite raven1
+.....XX. 82
+....XXXX 84
+X..XXXX. 82
+XX.XXX.. 80
+XXXXXX.. 82
+.XXXXXXX 84
+..XXX... 82
+.X..X... 1C
+end
+sprite raven2
+........ 00
+.....XX. 82
+....XXXX 84
+...XXXX. 82
+.XXXXX.. 80
+XXXXXXXX 82
+XXXXX... 82
+X.X.X... 1C
+end
+sprite redraven1
+.....XX. 42
+....XXXX 44
+X..XXXX. 42
+XX.XXX.. 40
+XXXXXX.. 42
+.XXXXXXX 44
+..XXX... 42
+.X..X... 1C
+end
+sprite redraven2
+........ 00
+.....XX. 42
+....XXXX 44
+...XXXX. 42
+.XXXXX.. 40
+XXXXXXXX 42
+XXXXX... 42
+X.X.X... 1C
+end
+
+sprite snake1
+.....XX. C8
+....X.XX C6
+....XXX. C8
+...XX... C6
+..XX.... C4
+.XXXXXX. C6
+X......X C4
+.XXXXXX. C2
+end
+sprite snake2
+......XX C8
+.....X.X C6
+.....XX. C8
+....XX.. C6
+.XXXX... C4
+X....XX. C6
+.XXXX..X C4
+.....XX. C2
+end
+
+sprite medusa1
+X.X..X.X C8
+.XXXXXX. C6
+X.XXXX.X C8
+.X.XX.X. C4
+.XXXXXX. B8
+XX.XX.XX B6
+X.XXXX.X B8
+.XX..XX. 46
+.XXXXXX. B6
+..XXXX.. B4
+.X.XX.X. C6
+X..XX..X C4
+end
+sprite medusa2
+.X.XX.X. C8
+X.XXXX.X C6
+.XXXXXX. C8
+X.XXXX.X C4
+.XXXXXX. B8
+XX.XX.XX B6
+X.XXXX.X B8
+.XX..XX. 46
+.XXXXXX. B6
+..XXXX.. B4
+X..XX..X C6
+.X.XX.X. C4
+end
+
+sprite smallspider
+X.XXXX.X 06
+.XXXXXX. 04
+XXX..XXX 44
+.XXXXXX. 04
+X.X..X.X 06
+X......X 04
+end
+
+sprite bigspider
+XX.XX.XX 54
+X.XXXX.X 56
+.XXXXXX. 58
+XXX..XXX 46
+XX.XX.XX 44
+.XXXXXX. 56
+XXXXXXXX 54
+X.XXXX.X 52
+.X.XX.X. 52
+X.X..X.X 50
+X......X 50
+end
+
+sprite fish1
+...XX... 0E
+..XXXX.. 0C
+.X.XX.X. 0E
+X.XXXX.X 0C
+.XXXXXX. 0A
+X.X..X.X 0C
+..X..X.. 0A
+.XX..XX. 08
+X.X..X.X 0A
+end
+
+sprite skeleton1
+..XXXX.. 0E
+..X.X.X. 0C
+..XXXX.. 0E
+...XX... 0A
+.XXXXXX. 0E
+X.X..X.X 0C
+..XXXX.. 0E
+X.X..X.X 0C
+..XXXX.. 0E
+...XX... 0A
+..XXXX.. 0C
+..X..X.. 0E
+..X..X.. 0C
+.X...X.. 0E
+.X....X. 0C
+.X....X. 0E
+XX....XX 0C
+end
+sprite skeleton2
+..XXXX.. 0E
+..X.X.X. 0C
+..XXXX.. 0E
+...XX... 0A
+.XXXXXX. 0E
+X.X..X.X 0C
+..XXXX.. 0E
+X.X..X.X 0C
+..XXXX.. 0E
+...XX... 0A
+..XXXX.. 0C
+..X..X.. 0E
+..X..X.. 0C
+..X..X.. 0E
+..X..X.. 0C
+..X..X.. 0E
+.XX..XX. 0C
+end
+sprite skeletonpile
+........ 00
+........ 00
+........ 00
+........ 00
+........ 00
+........ 00
+........ 00
+........ 00
+........ 00
+........ 00
+........ 00
+........ 00
+..XXXX.. 0E
+.X.X.X.. 0C
+X.XXX.X. 0E
+XXXXXXXX 0A
+X.X.X.XX 08
+end
+
+# ---------------------------------------------------------------- objects
+sprite gem100
+...XX... 4E
+..XXXX.. 4C
+.XX.XXX. 4A
+XXXXXXXX 48
+XXXXXXXX 46
+.XXXXXX. 44
+..XXXX.. 42
+...XX... 40
+end
+sprite gem200
+...XX... 9E
+..XXXX.. 9C
+.XX.XXX. 9A
+XXXXXXXX 98
+XXXXXXXX 96
+.XXXXXX. 94
+..XXXX.. 92
+...XX... 90
+end
+
+sprite key
+.XXX.... 1E
+X...XXXX 1C
+X...X.X. 1A
+.XXX..X. 18
+end
+
+sprite lever_l
+........ 00
+.X...... 1E
+..X..... 0C
+...X.... 0A
+....X... 08
+..XXXX.. 26
+.XXXXXX. 24
+XXXXXXXX 22
+end
+sprite lever_r
+........ 00
+......X. 1E
+.....X.. 0C
+....X... 0A
+....X... 08
+..XXXX.. 26
+.XXXXXX. 24
+XXXXXXXX 22
+end
+
+sprite brickswitch
+XXXXXXXX 46
+XXXXXXXX 44
+end
+sprite brickswitch_down
+XXXXXXXX 44
+end
+
+sprite zapnode
+XXXXXXXX 0C
+X.XX.XX. 0A
+XXXXXXXX 1E
+end
+
+sprite shield
+XXXXXXXX 0E
+X.XXXX.X 9C
+XXXXXXXX 9A
+X.XXXX.X 98
+.XXXXXX. 96
+..XXXX.. 94
+...XX... 92
+end
+
+sprite backpack
+..XXXX.. F6
+.X....X. F4
+XXXXXXXX F6
+XX.XX.XX F4
+XXXXXXXX F2
+XXXXXXXX F4
+.XXXXXX. F2
+end
+
+sprite lantern
+...XX... 0A
+..X..X.. 08
+.XXXXXX. 1A
+.X.XX.X. 1E
+.XXXXXX. 1E
+.X.XX.X. 1C
+.XXXXXX. 1A
+..XXXX.. 18
+end
+
+sprite mapitem
+XXXXXXX. 1E
+X.X.X.XX 1C
+XX.X.X.X 1A
+X.X.X.XX 1C
+XXXXXXX. 18
+end
+
+sprite sign
+XXXXXXXX F8
+X.X.XX.X F6
+XXXXXXXX F8
+X.XX.X.X F6
+XXXXXXXX F4
+...XX... F2
+...XX... F2
+...XX... F0
+end
+
+sprite door
+XXXX.... 00
+XXXX.... 00
+X.XX.... 00
+XXXX.... 00
+XXXX.... 00
+XXXX.... 00
+XXXX.... 00
+XXXX.... 00
+XXXX.... 00
+X..X.... 00
+XXXX.... 00
+XXXX.... 00
+XXXX.... 00
+XXXX.... 00
+XXXX.... 00
+X.XX.... 00
+XXXX.... 00
+XXXX.... 00
+end
+
+sprite platform
+XXXXXXXX F8
+XXXXXXXX F6
+X.X.X.X. F4
+XXXXXXXX F2
+end
+sprite fallplat
+XXXXXXXX 08
+X.XX.X.X 06
+XXXXXXXX 04
+end
+
+sprite pedestal
+..XXXX.. 1E
+...XX... 1C
+..XXXX.. 0C
+...XX... 0A
+...XX... 0A
+..XXXX.. 0C
+.XXXXXX. 0A
+XXXXXXXX 08
+end
+
+sprite treasure1
+X..XX..X 1E
+XX.XX.XX 1C
+XXXXXXXX 1E
+X.X.X.XX 4A
+XXXXXXXX 1C
+XXXXXXXX 1A
+.XXXXXX. 18
+end
+sprite treasure2
+...XX... 0E
+..XXXX.. 1E
+.XXXXXX. 1C
+XXXXXXXX 1A
+X.XX.X.X 1C
+XXXXXXXX 1A
+XXXXXXXX 18
+XXXXXXXX F6
+end
+
+sprite exit
+..XXXX.. C8
+.XX..XX. C6
+XX....XX C6
+X......X C4
+X......X C4
+X......X C4
+X......X C4
+X......X C4
+X......X C4
+X......X C4
+X......X C4
+X......X C4
+X......X C4
+X......X C4
+XX....XX C6
+XXXXXXXX C8
+end
+
+sprite torch1
+...X.... 1E
+..XX.... 1C
+..XXX... 2A
+.XXXX... 28
+..XX.... 44
+..XX.... F4
+..XX.... F2
+end
+sprite torch2
+....X... 1E
+...XX... 1C
+..XXX... 2A
+..XXXX.. 28
+..XX.... 44
+..XX.... F4
+..XX.... F2
+end
+
+sprite puff
+..X..X.. 0E
+.X.XX.X. 0C
+X.X..X.X 0A
+.X.XX.X. 08
+..X..X.. 06
+end
+
+sprite sparkle
+...X.... 1E
+.X.X.X.. 1C
+..XXX... 0E
+XXX.XXX. 0E
+..XXX... 0C
+.X.X.X.. 1A
+...X.... 18
+end
+
+sprite heart
+.XX.XX.. 44
+XXXXXXX. 46
+XXXXXXX. 44
+.XXXXX.. 42
+..XXX... 42
+...X.... 40
+end
+
+sprite moon
+..XXXX.. 1E
+.XXXXXX. 1E
+XXXXX.XX 1C
+XXXXXXXX 1E
+XXXX.XXX 1C
+XXXXXXXX 1C
+.XXXXXX. 1A
+..XXXX.. 1A
+end
+
+sprite bat1
+X......X 52
+XX.XX.XX 54
+XXXXXXXX 52
+.XXXXXX. 50
+..X..X.. 50
+end
+sprite bat2
+........ 00
+...XX... 52
+.XXXXXX. 54
+XXXXXXXX 52
+X......X 50
+end
