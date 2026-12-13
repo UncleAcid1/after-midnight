@@ -60,12 +60,16 @@
 #define kMaxQueuedFrames 4096
 #define kMaxLinks       (kMaxPlayers - 1)
 #define kLinkBufSize    70000
+#define kLinkOutSize    262144      ///< what may wait to be sent to one computer; more: it's gone
+#define kPingEvery      1000        ///< ms: something goes to every computer at least this often...
+#define kLinkTimeout    30000       ///< ...and one heard from for this long is gone (switched off, out of Wi-Fi)
 
 enum {
     kMsgHello = 1, kMsgStart = 2, kMsgReady = 3, kMsgFrame = 4, kMsgSave = 5, kMsgBye = 6, kMsgPhantom = 7,
     kMsgNoMansion = 8, kMsgChat = 9, kMsgRoster = 10, kMsgFrom = 11, kMsgLeft = 12, kMsgTeam = 13,
     kMsgRoomSnap = 14,      // 15-19: Arcade Split Screen team saves (MMExtras.h, MMTeamSave.c)
-    kMsgRefused = 20        ///< host to a guest it won't take: why (text)
+    kMsgRefused = 20,       ///< host to a guest it won't take: why (text)
+    kMsgPing = 21           ///< "still here" (to the computer at the other end only, not passed on)
 };
 
 typedef struct NetFrame {
@@ -73,6 +77,7 @@ typedef struct NetFrame {
     Uint16  keys;
     Uint8   numEvents;
     Uint8   events[32];
+    int     from;               ///< the player who sent it (the one with the turn at that frame)
     Boolean hasCheck;           ///< the driver's game-state checksum came with it (every frame)
     Uint32  check;              ///< the driver's game state as this frame began (StateChecksum)
 } NetFrame;
@@ -85,6 +90,10 @@ typedef struct NetLink {
     int     player;             ///< the player at the other end (-1: a guest that hasn't said hello)
     Uint8   in[kLinkBufSize];
     int     inLen;
+    Uint8   out[kLinkOutSize];  ///< waiting to be sent (sending never waits for the other computer)
+    int     outStart, outLen;
+    Boolean broken;             ///< couldn't send (gone, or too far behind): closed at the next NetPump
+    Uint32  lastHeard, lastSent;
 } NetLink;
 
 typedef struct NetSession {
@@ -135,6 +144,8 @@ typedef struct NetSession {
         // a guest's own Fun settings, while the host's are in use
     ExtrasSettings savedExtras;
     Boolean extrasSaved;
+    Boolean fellBehind;         ///< too many frames waiting to be played: this computer can't keep up
+    Boolean outOfOrder;         ///< a frame came from a player without the turn, or one went missing
     char    refusal[256];       ///< guest: why the host wouldn't take this computer
 } NetSession;
 
@@ -313,40 +324,72 @@ static void CloseSocket(int *sockP)
     *sockP = -1;
 }
 
+static void FlushLink(NetLink *link);
+
+/// Closes a connection, after a moment to send what's waiting (a goodbye, a refusal).
+static void CloseLink(NetLink *link)
+{
+    Uint32 start = SDL_GetTicks();
+
+    while (link->sock >= 0 && !link->broken && link->outLen > 0 && SDL_GetTicks() - start < 300) {
+        FlushLink(link);
+        if (link->outLen > 0)
+            SDL_Delay(1);
+    }
+    CloseSocket(&link->sock);
+    link->outLen = link->outStart = 0;
+}
+
 static void Disconnect(void)
 {
     int i;
 
     for (i = 0; i < gNet.numLinks; i++)
-        CloseSocket(&gNet.links[i].sock);
+        CloseLink(&gNet.links[i]);
     gNet.numLinks = 0;
     CloseSocket(&gNet.listenSock);
     gNet.active = false;
 }
 
-/// Sends it all (or gives up on that computer after a few seconds).
-static Boolean SendAll(NetLink *link, const Uint8 *data, int length)
+/// Sends what's waiting, as much as the connection takes now (it never waits).
+static void FlushLink(NetLink *link)
 {
     int sent, flags = 0;
-    Uint32 start = SDL_GetTicks();
 
 #ifdef MSG_NOSIGNAL
     flags = MSG_NOSIGNAL;
 #endif
-    while (length > 0 && link->sock >= 0) {
-        sent = (int)send(link->sock, data, (size_t)length, flags);
+    while (link->outLen > 0 && link->sock >= 0 && !link->broken) {
+        sent = (int)send(link->sock, link->out + link->outStart, (size_t)link->outLen, flags);
         if (sent > 0) {
-            data += sent;
-            length -= sent;
+            link->outStart += sent;
+            link->outLen -= sent;
+            link->lastSent = SDL_GetTicks();
         } else if (sent < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR)) {
-            if (SDL_GetTicks() - start > 5000)
-                break;
-            SDL_Delay(1);
-        } else {
             break;
+        } else {
+            link->broken = true;        // gone: NetPump says so
         }
     }
-    return length == 0;
+    if (link->outLen == 0)
+        link->outStart = 0;
+}
+
+/// Adds to what's waiting to go. A computer so far behind that it doesn't fit is taken as gone.
+static void QueueOut(NetLink *link, const Uint8 *data, int length)
+{
+    if (link->sock < 0 || link->broken || length <= 0)
+        return;
+    if (link->outStart + link->outLen + length > kLinkOutSize && link->outStart > 0) {
+        memmove(link->out, link->out + link->outStart, (size_t)link->outLen);
+        link->outStart = 0;
+    }
+    if (link->outLen + length > kLinkOutSize) {
+        link->broken = true;
+        return;
+    }
+    memcpy(link->out + link->outStart + link->outLen, data, (size_t)length);
+    link->outLen += length;
 }
 
 static void PutU32(Uint8 *p, Uint32 v)
@@ -368,8 +411,11 @@ static void SendTo(NetLink *link, Uint8 type, const void *payload, Uint16 length
     header[0] = type;
     header[1] = (Uint8)(length & 0xff);
     header[2] = (Uint8)(length >> 8);
-    if (SendAll(link, header, 3) && length > 0)
-        SendAll(link, (const Uint8 *)payload, length);
+    if (link->outLen + 3 + length > kLinkOutSize - link->outStart)
+        FlushLink(link);                // (room for it, if the connection takes some now)
+    QueueOut(link, header, 3);
+    QueueOut(link, (const Uint8 *)payload, length);
+    FlushLink(link);
 }
 
 /// To everyone: the host sends it to every guest; a guest to the host (who passes it on).
@@ -447,7 +493,7 @@ static void RemoveGuestBeforeStart(int linkIndex)
 {
     int player = gNet.links[linkIndex].player, i, p;
 
-    CloseSocket(&gNet.links[linkIndex].sock);
+    CloseLink(&gNet.links[linkIndex]);
     for (i = linkIndex; i < gNet.numLinks - 1; i++)
         gNet.links[i] = gNet.links[i + 1];
     gNet.numLinks--;
@@ -504,7 +550,7 @@ static void HandleMessage(NetLink *link, int from, Uint8 type, const Uint8 *payl
             }
             if (length < 17 || payload[0] != kNetVersion || gNet.inGame || gNet.numPlayers >= kMaxPlayers) {
                 SendTo(link, kMsgBye, NULL, 0);     // another version, or full: no
-                CloseSocket(&link->sock);
+                CloseLink(link);
                 break;
             }
             for (i = 0; i < gNet.numPlayers; i++)
@@ -515,7 +561,7 @@ static void HandleMessage(NetLink *link, int from, Uint8 type, const Uint8 *payl
                                               "profile on this computer, and join again.";
                     SendTo(link, kMsgRefused, why, (Uint16)(sizeof(why) - 1));
                     SendTo(link, kMsgBye, NULL, 0);
-                    CloseSocket(&link->sock);
+                    CloseLink(link);
                     break;
                 }
             if (i < gNet.numPlayers)
@@ -615,9 +661,16 @@ static void HandleMessage(NetLink *link, int from, Uint8 type, const Uint8 *payl
                 gNet.beaten[from] = payload[0];
             break;
         case kMsgFrame:
-            if (length < 7 || gNet.queueCount >= kMaxQueuedFrames)
+            if (length < 7 || from < 0 || from >= kMaxPlayers)
                 break;
+            if (gNet.queueCount >= kMaxQueuedFrames) {
+                    // this computer is a minute behind: it can't catch up
+                gNet.fellBehind = true;
+                gNet.peerLeft = true;
+                break;
+            }
             f = &gNet.queue[(gNet.queueHead + gNet.queueCount) % kMaxQueuedFrames];
+            f->from = from;
             f->frame = GetU32(payload);
             f->keys = (Uint16)(payload[4] | payload[5] << 8);
             f->numEvents = payload[6] > 32 ? 32 : payload[6];
@@ -677,9 +730,10 @@ static Boolean PumpLink(NetLink *link)
 
     while (link->sock >= 0 && link->inLen < kLinkBufSize) {
         got = (int)recv(link->sock, link->in + link->inLen, (size_t)(kLinkBufSize - link->inLen), 0);
-        if (got > 0)
+        if (got > 0) {
             link->inLen += got;
-        else {
+            link->lastHeard = SDL_GetTicks();
+        } else {
             if (got == 0 || (errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR))
                 open = false;
             break;
@@ -708,12 +762,23 @@ Boolean NetPump(void)
 
     if (!gNet.active)
         return false;
+    NetKeepAlive();
     for (i = 0; i < gNet.numLinks; i++) {
         NetLink *link = &gNet.links[i];
+        Boolean open;
         if (link->sock < 0)
             continue;
-        if (!PumpLink(link)) {
+        open = PumpLink(link);
+            // (heard from just now if anything was waiting, even after this computer was busy)
+        if (open && SDL_GetTicks() - link->lastHeard > kLinkTimeout) {
+            printf("Network: nothing from player %d for %d seconds: gone\n", link->player, kLinkTimeout / 1000);
+            open = false;
+        }
+        if (!open || link->broken) {
+            if (link->broken)
+                printf("Network: player %d can't be reached (or fell too far behind)\n", link->player);
             CloseSocket(&link->sock);
+            link->outLen = link->outStart = 0;
             if (gNet.isHost && !gNet.inGame) {
                 RemoveGuestBeforeStart(i);
                 i--;
@@ -732,6 +797,26 @@ Boolean NetPump(void)
     return !gNet.peerLeft;
 }
 
+/// Called often, even while a dialog is open: "still here" to every computer now and then, and
+/// sends what's waiting. (It doesn't read: what's arrived waits for NetPump.)
+void NetKeepAlive(void)
+{
+    Uint32 now = SDL_GetTicks();
+    int i;
+
+    if (!gNet.active)
+        return;
+    for (i = 0; i < gNet.numLinks; i++) {
+        NetLink *link = &gNet.links[i];
+        if (link->sock < 0 || link->broken)
+            continue;
+        if (link->outLen == 0 && now - link->lastSent >= kPingEvery)
+            SendTo(link, kMsgPing, NULL, 0);
+        else
+            FlushLink(link);
+    }
+}
+
 /// A new connection (accepted on the local network, or from the lobby server).
 static NetLink *AddLink(int sock, const Uint8 *leftover, int leftoverLen)
 {
@@ -744,6 +829,9 @@ static NetLink *AddLink(int sock, const Uint8 *leftover, int leftoverLen)
     link = &gNet.links[gNet.numLinks++];
     link->sock = sock;
     link->player = gNet.isHost ? -1 : 0;
+    link->outStart = link->outLen = 0;
+    link->broken = false;
+    link->lastHeard = link->lastSent = SDL_GetTicks();
     link->inLen = leftoverLen < kLinkBufSize ? leftoverLen : kLinkBufSize;
     if (link->inLen > 0)
         memcpy(link->in, leftover, (size_t)link->inLen);
@@ -1437,6 +1525,7 @@ void NetGameStarted(void)
         gNet.beaten[0] = HasBeatenCurrentMansion();     // (before inGame: this player's own stats)
     gNet.inGame = true;
     gNet.frame = 0;
+    gNet.fellBehind = gNet.outOfOrder = false;
     gNet.queueHead = gNet.queueCount = 0;
     gNet.numPending = 0;
     gNet.saveChoice = -1;
@@ -1719,6 +1808,16 @@ static Uint32 HashRect(Uint32 h, const SWRect *r)
     return HashInt(h, r->bottom);
 }
 
+static FILE *gDumpFile = NULL;      ///< testing aid: MM_DEBUG_CHECKSUM=all
+
+/// Testing aid: who took a random number (as an offset from GetRandom, the same on every computer
+/// running the same build: addr2line finds it).
+static void TraceRandom(void *caller)
+{
+    if (gDumpFile != NULL)
+        fprintf(gDumpFile, "rand %lx\n", (unsigned long)((char *)caller - (char *)(void *)GetRandom));
+}
+
 /// The game's state as far as play goes: where everything is, the score and lives, the random
 /// numbers. Every computer computes it at the start of every frame; the watchers compare theirs
 /// with the driver's.
@@ -1743,7 +1842,8 @@ static Uint32 StateChecksum(void)
         dumpChecked = 1;
         if (c != NULL && strcmp(c, "all") == 0 && log != NULL) {
             snprintf(path, sizeof(path), "%s.dump", log);
-            dump = fopen(path, "w");
+            dump = gDumpFile = fopen(path, "w");
+            gSWRandomTrace = TraceRandom;
         }
     }
     if (dump != NULL)
@@ -1812,6 +1912,18 @@ static Uint32 StateChecksum(void)
                 hp->lookAroundTimer, hp->sleepTimer, (void *)hp->platformP, gSilverFloorIsActive,
                 gGoldFloorIsActive, (unsigned)KeysMask(), gGamepad[0], gGamepad[1], gGamepad[2], gGamepad[3]);
         fprintf(dump, "clock %lu\n", gSpriteWorldP ? gSpriteWorldP->runningTimeCount : 0);
+    }
+    if (dump != NULL && gSpriteWorldP != NULL) {       // every layer that plays, sprite by sprite
+        SpriteLayerPtr lp;
+        int n = 0;
+        for (lp = gSpriteWorldP->headSpriteLayerP; lp != NULL; lp = lp->nextSpriteLayerP, n++) {
+            if (lp->realTimeLayer)
+                continue;
+            for (s = lp->headSpriteP; s != NULL; s = s->nextSpriteP)
+                fprintf(dump, "A%d u%ld %d,%d f%ld v%d ft%ld tl%lu mt%lu\n", n, (long)s->userData,
+                        s->destFrameRect.left, s->destFrameRect.top, (long)s->curFrameIndex, (int)s->isVisible,
+                        (long)s->frameTimeInterval, s->timeOfLastFrameChange, s->timeOfLastMove);
+        }
     }
     if (dump != NULL) {
         fprintf(dump, "seed %ld random %016llx numFrames %ld score %ld lives %d items %d level %d dead %d player %d "
@@ -1975,12 +2087,25 @@ void NetFrameBegin(void)
         }
         while (gNet.queueCount > 0) {
             f = &gNet.queue[gNet.queueHead];
+            if (f->frame > gNet.frame && !gNet.outOfOrder) {
+                    // one went missing: this computer's game can't go on the same
+                printf("Relay co-op: frame %u arrived when %u was next\n", (unsigned)f->frame, (unsigned)gNet.frame);
+                gNet.outOfOrder = true;
+                NetDesync(gNet.frame, check, check);
+            }
             if (f->frame > gNet.frame)
                 break;
             gNet.queueHead = (gNet.queueHead + 1) % kMaxQueuedFrames;
             gNet.queueCount--;
             if (f->frame < gNet.frame)
                 continue;           // from before a turn change: already played
+            if (f->from != GetActivePlayer() && !gNet.outOfOrder) {
+                printf("Relay co-op: frame %u came from player %d, but it's player %d's turn\n", (unsigned)f->frame,
+                       f->from, GetActivePlayer());
+                gNet.outOfOrder = true;
+                NetDesync(f->frame, check, check);
+                break;
+            }
             {       // behind: this frame isn't drawn (one in two, or four in five far behind)
                 static int skipped = 0;
                 gSWSkipDrawing = gNet.queueCount > 3 && skipped < (gNet.queueCount > 12 ? 4 : 1);
@@ -2072,7 +2197,10 @@ void NetPeerLeftDuringGame(void)
     for (p = 0; p < gNet.numPlayers && who < 0; p++)
         if (gNet.left[p] && p != gNet.localPlayer)
             who = p;
-    if (gNet.peerHasNoMansion)
+    if (gNet.fellBehind)
+        snprintf(message, sizeof(message), "This computer fell too far behind the others' game to catch up, so "
+                 "it stops here.");
+    else if (gNet.peerHasNoMansion)
         snprintf(message, sizeof(message), "%s doesn't have the mansion \"%s\" installed, so they went back to the "
                  "main menu, and the game can't go on without them.", NetPlayerName(gNet.noMansionPlayer)[0]
                  ? NetPlayerName(gNet.noMansionPlayer) : "A player", gNet.missingMansionName);
@@ -2100,6 +2228,7 @@ void NetAskToLeave(void)
 #else   // no sockets on this platform yet
 
 Boolean NetPump(void) { return false; }
+void NetKeepAlive(void) {}
 void NetRedrawWhileWaiting(void) {}
 Boolean NetIsWaitingLong(void) { return false; }
 Boolean NetHostGame(void)

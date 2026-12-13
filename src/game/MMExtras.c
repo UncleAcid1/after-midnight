@@ -439,10 +439,10 @@ static Boolean IsCurrentMansionLooted(void)
         fseek(file, 0, SEEK_SET);
         data = (unsigned char *)malloc((size_t)(size > 4 ? size : 4));
         if (data != NULL && fread(data, 1, (size_t)size, file) == (size_t)size && size >= 4) {
-            count = (long)SDL_SwapBE32(*(Uint32 *)data);
+            count = (long)MMReadBE32(data);
             for (i = 0; i < count && 4 + i * 0x16 + 0x16 <= size; i++) {
-                type = (short)SDL_SwapBE16(*(Uint16 *)(data + 4 + i * 0x16));
-                objectID = (Sint32)SDL_SwapBE32(*(Uint32 *)(data + 4 + i * 0x16 + 12));
+                type = (short)MMReadBE16(data + 4 + i * 0x16);
+                objectID = (Sint32)MMReadBE32(data + 4 + i * 0x16 + 12);
                 if (type >= 0x1e && type <= 0x2c && type != kSignObjectSprite && !IsObjectInArray(objectID)) {
                     looted = false;
                     break;

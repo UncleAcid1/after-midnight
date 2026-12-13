@@ -86,15 +86,25 @@ void Randomize(void)
     SWSeedRandom((Uint32)time(NULL) ^ (Uint32)SDL_GetPerformanceCounter());
 }
 
+/// Testing aid: called with each GetRandom's caller (MM_DEBUG_CHECKSUM=all), else NULL.
+void (*gSWRandomTrace)(void *caller) = NULL;
+
 /// Returns a random integer in [min, max].
 int GetRandom(int min, int max)
 {
+    if (gSWRandomTrace != NULL)
+        gSWRandomTrace(__builtin_return_address(0));
     return (int)((float)(max - min + 1) * ((float)NextRandom31() / 2147483648.0f)) + min;
 }
 
 float GetRandomFloat(float min, float max)
 {
-    float unit = (float)NextRandom31() / 2147483648.0f, scaled = (max - min) * unit;
+    float unit, scaled;
+
+    if (gSWRandomTrace != NULL)
+        gSWRandomTrace(__builtin_return_address(0));
+    unit = (float)NextRandom31() / 2147483648.0f;
+    scaled = (max - min) * unit;
     return scaled + min;
 }
 

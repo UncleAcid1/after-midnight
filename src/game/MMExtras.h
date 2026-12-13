@@ -527,6 +527,7 @@ Boolean NetIsConnected(void);
 Boolean NetIsFollower(void);
 int  NetLocalPlayer(void);
 Boolean NetPump(void);
+void    NetKeepAlive(void);     ///< often, even in dialogs: "still here" to the others, and sends what's waiting
 Boolean NetHostGame(void);
 Boolean NetJoinGame(void);
 Boolean NetClientWaitForStart(void);

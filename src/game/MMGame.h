@@ -369,4 +369,17 @@ void    ErrorMessage(const char *format, long value);
 #include "MMProtos.h"
 #include "MMExtras.h"
 
+/// Big-endian numbers in the mansion data, read a byte at a time (they needn't be aligned).
+static inline Uint16 MMReadBE16(const void *p)
+{
+    const Uint8 *b = (const Uint8 *)p;
+    return (Uint16)(b[0] << 8 | b[1]);
+}
+
+static inline Uint32 MMReadBE32(const void *p)
+{
+    const Uint8 *b = (const Uint8 *)p;
+    return (Uint32)b[0] << 24 | (Uint32)b[1] << 16 | (Uint32)b[2] << 8 | (Uint32)b[3];
+}
+
 #endif /* MMGAME_H */

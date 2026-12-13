@@ -626,28 +626,28 @@ SWError LoadSpritesInRoom(short roomResID, Boolean includeHero)
     if (dataP == NULL)
         return -1;
 
-    count = SDL_SwapBE32(*(Uint32 *)dataP);
+    count = MMReadBE32(dataP);
     for (i = 0; i < count; i++) {
         recP = dataP + 4 + i * 0x16;
-        rec.type = (short)SDL_SwapBE16(*(Uint16 *)(recP + 0));
-        rec.v = (short)SDL_SwapBE16(*(Uint16 *)(recP + 2));
-        rec.h = (short)SDL_SwapBE16(*(Uint16 *)(recP + 4));
-        rec.param3 = (short)SDL_SwapBE16(*(Uint16 *)(recP + 6));
-        rec.param4 = (short)SDL_SwapBE16(*(Uint16 *)(recP + 8));
-        rec.param5 = (short)SDL_SwapBE16(*(Uint16 *)(recP + 10));
-        rec.objectID = (Sint32)SDL_SwapBE32(*(Uint32 *)(recP + 12));
+        rec.type = (short)MMReadBE16(recP + 0);
+        rec.v = (short)MMReadBE16(recP + 2);
+        rec.h = (short)MMReadBE16(recP + 4);
+        rec.param3 = (short)MMReadBE16(recP + 6);
+        rec.param4 = (short)MMReadBE16(recP + 8);
+        rec.param5 = (short)MMReadBE16(recP + 10);
+        rec.objectID = (Sint32)MMReadBE32(recP + 12);
         if ((rec.type >= kFirstLeverSprite && rec.type <= kLastLeverSprite) ||
             (rec.type >= kFirstBrickSwitchSprite && rec.type <= kLastBrickSwitchSprite)) {
                 // a 32-bit target object ID
-            Uint32 target = SDL_SwapBE32(*(Uint32 *)(recP + 16));
+            Uint32 target = MMReadBE32(recP + 16);
             rec.param8 = (short)(target & 0xffff);
             rec.param9 = (short)(target >> 16);
         }
         else {
-            rec.param8 = (short)SDL_SwapBE16(*(Uint16 *)(recP + 16));
-            rec.param9 = (short)SDL_SwapBE16(*(Uint16 *)(recP + 18));
+            rec.param8 = (short)MMReadBE16(recP + 16);
+            rec.param9 = (short)MMReadBE16(recP + 18);
         }
-        rec.param10 = (short)SDL_SwapBE16(*(Uint16 *)(recP + 20));
+        rec.param10 = (short)MMReadBE16(recP + 20);
 
             // enemies, treasure and secrets in the object array are gone for good
         bigSpiderWithPrey = false;
@@ -706,8 +706,8 @@ short LoadLevelResIDFromGAMEResource(void)
     short resID = -1;
 
     if (gameP != NULL) {
-        resID = (short)SDL_SwapBE16(*(Uint16 *)gameP);
-        gTotalSecretsInMansion = (Sint32)SDL_SwapBE32(*(Uint32 *)(gameP + 12));
+        resID = (short)MMReadBE16(gameP);
+        gTotalSecretsInMansion = (Sint32)MMReadBE32(gameP + 12);
         free(gameP);
     }
     return resID;
@@ -718,7 +718,7 @@ void LoadRestOfGAMEResource(void)
     unsigned char *gameP = (unsigned char *)MMGetResource("GAME", 128, 0x530);
 
     if (gameP != NULL) {
-        gTotalSecretsInMansion = (Sint32)SDL_SwapBE32(*(Uint32 *)(gameP + 12));
+        gTotalSecretsInMansion = (Sint32)MMReadBE32(gameP + 12);
         gLavaSnd = 0x26;
         gDisableDynamicShadows = gameP[4];
         gDisableCoinGlows = gameP[5];
@@ -896,7 +896,7 @@ void MMLoadExtraBackFrameForRoom(SpriteWorldPtr spriteWorldP, short roomResID)
         MMDoErrorMessage(message, 0);
         return;
     }
-    pictID = (short)SDL_SwapBE16(*(Uint16 *)bgndP);
+    pictID = (short)MMReadBE16(bgndP);
     free(bgndP);
     if (pictID < 10000)
         pictID = 10000;

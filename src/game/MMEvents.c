@@ -28,6 +28,7 @@ void ProcessSDLEvents(void)
 {
     SDL_Event event;
 
+    NetKeepAlive();                     // a game on several computers: "still here" to the others
     if (SplitPumpPlayerEvents())        // split screen: this player's own input
         return;
     while (SDL_PollEvent(&event))

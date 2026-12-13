@@ -288,6 +288,8 @@ struct SpriteWorldRec {
 
 /// Set while every SWProcessSpriteWorld must start a frame (split screen paces frames itself).
 extern SWBoolean gSWForceFrames;
+/// Testing aid: called with each GetRandom's caller when set.
+extern void (*gSWRandomTrace)(void *caller);
 extern SWBoolean gSWSkipDrawing;
 extern float gSWPixelAspect;
 /// A new main SpriteWorld drawing into mainWorldP's window, with its size and settings.

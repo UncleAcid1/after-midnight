@@ -1171,7 +1171,8 @@ static void SWDrawWorldContents(SpriteWorldPtr w)
                     SpritePtr rider = s->mountedSpriteP;
                     rider->frameDrawProc(rider, rider->curFrameP, rider->drawData->horizLoc, rider->drawData->vertLoc);
                     rider->deltaFrameRect = rider->destFrameRect;
-                    rider->oldFrameRect = rider->destFrameRect;
+                    if (!w->fixedClock)         // (lockstep: at the end of each game frame instead)
+                        rider->oldFrameRect = rider->destFrameRect;
                     rider->needsToBeDrawn = false;
                     rider->needsToBeErased = false;
                 }
@@ -1187,7 +1188,8 @@ static void SWDrawWorldContents(SpriteWorldPtr w)
                     SWDrawTilesAboveSprite(w, &r, nextTileLayer);
                 }
                 s->deltaFrameRect = s->destFrameRect;
-                s->oldFrameRect = s->destFrameRect;
+                if (!w->fixedClock)             // (lockstep: at the end of each game frame instead)
+                    s->oldFrameRect = s->destFrameRect;
                 s->needsToBeDrawn = false;
                 s->needsToBeErased = false;
             }
@@ -1204,9 +1206,10 @@ static void SWDrawWorldContents(SpriteWorldPtr w)
     SWPaintRectToSidesOfWorldRect(w);
 }
 
-/*  A frame not drawn (a computer catching up in a shared game): the sprites still take their
-    new places as "where they were" (oldFrameRect), as drawing them does, because play reads it
-    (falling, leaving the room), and every computer must see the same. */
+/*  Sprites take their new places as "where they were" (oldFrameRect), as drawing them does in
+    the original, because play reads it (falling, leaving the room). In lockstep play every
+    computer does it at the end of each game frame, however often (or seldom) it draws, so they
+    all see the same; otherwise only a frame that isn't drawn needs it. */
 static void SWSettleUndrawnSprites(SpriteWorldPtr w)
 {
     SpriteLayerPtr layerP;
@@ -1220,15 +1223,19 @@ static void SWSettleUndrawnSprites(SpriteWorldPtr w)
                 continue;
             rider = s->mountedSpriteP;
             if (rider != NULL && rider->isVisible && s->mountIsDrawn) {
-                rider->deltaFrameRect = rider->destFrameRect;
                 rider->oldFrameRect = rider->destFrameRect;
-                rider->needsToBeDrawn = false;
-                rider->needsToBeErased = false;
+                if (!w->fixedClock) {
+                    rider->deltaFrameRect = rider->destFrameRect;
+                    rider->needsToBeDrawn = false;
+                    rider->needsToBeErased = false;
+                }
             }
-            s->deltaFrameRect = s->destFrameRect;
             s->oldFrameRect = s->destFrameRect;
-            s->needsToBeDrawn = false;
-            s->needsToBeErased = false;
+            if (!w->fixedClock) {
+                s->deltaFrameRect = s->destFrameRect;
+                s->needsToBeDrawn = false;
+                s->needsToBeErased = false;
+            }
         }
     }
 }
@@ -1238,7 +1245,7 @@ void SWAnimateSpriteWorld(SpriteWorldPtr spriteWorldP)
 {
     SW_ASSERT(spriteWorldP != NULL);
     gSWCurrentSpriteWorld = spriteWorldP;
-    if (spriteWorldP->frameHasOccurred && gSWSkipDrawing)
+    if (spriteWorldP->frameHasOccurred && gSWSkipDrawing && !spriteWorldP->fixedClock)
         SWSettleUndrawnSprites(spriteWorldP);
     if (spriteWorldP->frameHasOccurred && !gSWSkipDrawing) {
         if (spriteWorldP->deadSpriteLayerP->headSpriteP != NULL)
@@ -1249,6 +1256,8 @@ void SWAnimateSpriteWorld(SpriteWorldPtr spriteWorldP)
         if (spriteWorldP->deadSpriteLayerP->headSpriteP != NULL)
             SWRemoveSpriteLayer(spriteWorldP, spriteWorldP->deadSpriteLayerP);
     }
+    if (spriteWorldP->fixedClock && spriteWorldP->frameHasOccurred && spriteWorldP->gameFrameOccurred)
+        SWSettleUndrawnSprites(spriteWorldP);
     if (spriteWorldP->frameHasOccurred)
         gSWSkipDrawing = false;         // for one frame only
     gSWCurrentSpriteWorld = NULL;
