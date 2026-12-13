@@ -83,8 +83,12 @@ void CheckCheatCodes(void)
     for (code = 0; code < kNumCheatCodes; code++) {
         for (start = 0; start < gNextFreeCheatCodeElement; start++) {
             if (CompareCStrings(gCheatCodeArray[code], gCheatCodeCache + start)) {
-                DoCheatCode(code);
-                WriteEventToMovieFile((char)(code + kMovieFirstCheat), true);
+                    // (a shared game: only the player with the turn, and every computer applies it
+                    // as the next frame starts, NetFrameBegin, so they stay alike)
+                if (!NetGameActive())
+                    DoCheatCode(code);
+                if (!NetGameActive() || !NetIsFollower())
+                    WriteEventToMovieFile((char)(code + kMovieFirstCheat), true);
                 ClearCheatCodeCache();
             }
         }

@@ -412,10 +412,14 @@ Boolean HandleKeyUpDownEvent(int scancode, SDL_Keycode sym, Boolean isDown, Bool
         // testing aid (MM_DEBUG_CHEATS): F6 loses a life
     if (sym == SDLK_F6 && isDown && gCurrentGameMode == kPlayingGameMode && getenv("MM_DEBUG_CHEATS") != NULL &&
         GetHeroSprite() != NULL && !HERO(GetHeroSprite())->isDead) {
-        if (NetGameActive() && NetIsFollower())
-            return true;                // only the player with the turn; it goes to the others too
+        if (NetGameActive()) {
+                // only the player with the turn; every computer applies it as the next frame
+                // starts (NetFrameBegin), so they all lose the life at the same moment
+            if (!NetIsFollower())
+                NetRecordEvent(kNetEventDebugKill, true);
+            return true;
+        }
         KillHero(GetHeroSprite());
-        NetRecordEvent(kNetEventDebugKill, true);
         return true;
     }
 

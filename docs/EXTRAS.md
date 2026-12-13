@@ -261,7 +261,11 @@ gone (it comes back when the group does).
 | `MM_DEBUG_SPLIT=<game>:<players>` | With it: `coop:2`, `race:4`, `relay:3`... (no profiles needed); `coop:2:pads` plays on controllers 1, 2... |
 | `MM_DEBUG_VIRTUAL_PADS=<n>` | n pretend controllers: pad 1 is J L I K (d-pad), U (A), O (B), H (X), Y (Y); pad 2 the number row 4 6 8 5, 7, 9, 3, 0 |
 | `MM_DEBUG_LIVES=<n>` | Every game starts with n lives |
-| `MM_DEBUG_NET=host:<mode>` / `join:<address>` | With AUTOSTART, hosts a game on the network (mode 0 Co-op, 1 Ghost Race, 2 Arcade Split Screen); or joins one |
+| `MM_DEBUG_NET=host:<mode>` / `join:<address>[:<port>]` | With AUTOSTART, hosts a game on the network (mode 0 Co-op, 1 Ghost Race, 2 Arcade Split Screen); or joins one (a port other than 47474: a test proxy, a forwarded port) |
+| `MM_DEBUG_NET=host-online:<mode>` / `join-online:<ID or code>` | The same over the internet, through the lobby server (`MM_LOBBY` for a test one); the host plays mansion AUTOSTART (0 if not set) |
+| `MM_DEBUG_NET_LOG=<file>` | Co-op on several computers: each frame's number, game-state checksum, keys and player, to compare the computers' files |
+| `MM_DEBUG_CHECKSUM=1` | Co-op on several computers: every 60 frames, what goes into the checksum |
+| `MM_DEBUG_PROFILE=<name>` | Plays as that player profile (made if it doesn't exist) |
 | `MM_DEBUG_NET_START=<n>` | The host starts once n players are in |
 | `MM_DEBUG_NET_CONTINUE=1` | With `MM_DEBUG_NET=host:2` (or `host:0`): the host continues the group's newest Arcade Split Screen (or Co-op) save |
 | `MM_DEBUG_PROFILES=Ann,Bob` | With `MM_DEBUG_SPLIT`: the players' profiles (so saves have IDs) |

@@ -1037,11 +1037,19 @@ static Boolean ConnectTo(const char *host)
     int err = 0, sock;
     socklen_t errLen = sizeof(err);
 
+    char name[256];
+    const char *colon = strchr(host, ':');
+
+        // "address" or "address:port" (a host behind a forwarded port, or a test proxy)
+    snprintf(name, sizeof(name), "%.*s", colon != NULL ? (int)(colon - host) : (int)strlen(host), host);
+    if (colon != NULL && atoi(colon + 1) > 0 && atoi(colon + 1) < 65536)
+        snprintf(port, sizeof(port), "%d", atoi(colon + 1));
+    else
+        snprintf(port, sizeof(port), "%d", kNetPort);
     memset(&hints, 0, sizeof(hints));
     hints.ai_family = AF_INET;
     hints.ai_socktype = SOCK_STREAM;
-    snprintf(port, sizeof(port), "%d", kNetPort);
-    if (getaddrinfo(host, port, &hints, &result) != 0 || result == NULL)
+    if (getaddrinfo(name, port, &hints, &result) != 0 || result == NULL)
         return false;
     sock = (int)socket(result->ai_family, result->ai_socktype, result->ai_protocol);
     if (sock < 0) {
@@ -1851,6 +1859,24 @@ Boolean NetMustWait(void)
     return true;
 }
 
+/// A special event of the frame being started (from the player with the turn), on every computer.
+static void ApplyFrameEvent(Uint8 event)
+{
+    if ((event & 0x7f) == kNetEventDebugKill) {
+        if (GetHeroSprite() != NULL && !HERO(GetHeroSprite())->isDead)
+            KillHero(GetHeroSprite());
+    } else
+        ApplyMovieEvent(event & 0x7f, (event & 0x80) == 0);
+}
+
+/// The player with the turn's events that change play (F6, cheat codes): applied when the frame
+/// is sent, as the others apply them when it arrives. (Keys, signs and sounds were already done.)
+static Boolean IsDeferredEvent(Uint8 event)
+{
+    event &= 0x7f;
+    return event == kNetEventDebugKill || (event >= 0xe && event <= 0x2c);
+}
+
 /// The computers' games differ: say so and end it, rather than play on in different games.
 static void NetDesync(Uint32 frame, Uint32 here, Uint32 driver)
 {
@@ -1886,6 +1912,9 @@ void NetFrameBegin(void)
         PutU32(payload + 8 + gNet.numPending, check);
         SendMessage(kMsgFrame, payload, (Uint16)(7 + gNet.numPending + 5));
         LogFrame(gNet.frame, check, KeysMask());
+        for (i = 0; i < gNet.numPending; i++)
+            if (IsDeferredEvent(gNet.pending[i]))
+                ApplyFrameEvent(gNet.pending[i]);
         gNet.numPending = 0;
         SWFixedClockTick(gSpriteWorldP);
     } else {
@@ -1917,13 +1946,8 @@ void NetFrameBegin(void)
             }
             for (i = kKeyUp; i <= kKeyAction; i++)
                 gKeys[i] = (f->keys >> i) & 1;
-            for (i = 0; i < f->numEvents; i++) {
-                if ((f->events[i] & 0x7f) == kNetEventDebugKill) {
-                    if (GetHeroSprite() != NULL && !HERO(GetHeroSprite())->isDead)
-                        KillHero(GetHeroSprite());
-                } else
-                    ApplyMovieEvent(f->events[i] & 0x7f, (f->events[i] & 0x80) == 0);
-            }
+            for (i = 0; i < f->numEvents; i++)
+                ApplyFrameEvent(f->events[i]);
             SWFixedClockTick(gSpriteWorldP);
             break;
         }

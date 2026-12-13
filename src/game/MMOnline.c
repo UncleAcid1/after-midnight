@@ -714,6 +714,7 @@ static void HandleLobbyMessage(const char *line)
     } else if (strcmp(op, "hosted") == 0) {
         snprintf(gLobby.hostedCode, sizeof(gLobby.hostedCode), "%s", JStr(&doc, root, "code"));
         gLobby.hosted = true;
+        printf("Online: hosting, game code %s\n", gLobby.hostedCode);
     } else if (strcmp(op, "games") == 0) {
         gLobby.numGames = 0;
         arr = JGet(&doc, root, "games");
