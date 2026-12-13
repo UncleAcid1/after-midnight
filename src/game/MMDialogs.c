@@ -1093,7 +1093,7 @@ void DoControllersDialog(void)
             gKeyEscape = gKeyReturn = false;
             button = -1;
         }
-        if (button >= kCtlPadRow && button < kCtlPadRow + 4 && button - kCtlPadRow < GetNumControllers()) {
+        if (button >= kCtlPadRow && button < kCtlPadRow + 4 && ControllerSlotConnected(button - kCtlPadRow)) {
             ControllerSetMenuPad(button - kCtlPadRow + 1);
             ControllerIdentify(button - kCtlPadRow);
         } else if (button == kCtlAnyRow) {
@@ -1123,7 +1123,7 @@ void DoControllersDialog(void)
 
             // the lines
         for (i = 0; i < 4; i++) {
-            Boolean connected = i < GetNumControllers();
+            Boolean connected = ControllerSlotConnected(i);
             if (connected)
                 snprintf(text, sizeof(text), "%d  %.40s%s", i + 1, ControllerPadName(i),
                          ControllerMenuPad() == i + 1 ? "   - menus" : "");

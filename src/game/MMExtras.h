@@ -168,6 +168,7 @@ Boolean HandleControllerEvent(SDL_Event *event);
 void ControllerFrame(void);
 Boolean IsControllerConnected(void);
 int  GetNumControllers(void);
+Boolean ControllerSlotConnected(int slot);     ///< controller slot (0 = controller 1) has one plugged in
 /// Light tap, heavy door rumble, sharp jolt.
 enum { kRumbleTap, kRumbleHeavy, kRumbleJolt };
 void Rumble(int kind);
@@ -534,7 +535,10 @@ Boolean NetPump(void);
 Boolean NetPlayedTogether(void);
 Boolean MapOrPauseMustWait(Boolean pause);   ///< several computers, mid-frame: later (MidnightMansion.c)
 void    NetDebugNote(const char *format, ...);    ///< testing aid: a line in the checksum dump  ///< a game on several computers (also once the others have gone)
-void    NetKeepAlive(void);     ///< often, even in dialogs: "still here" to the others, and sends what's waiting
+void    NetKeepAlive(void);
+enum { kStatusPlaying = 0, kStatusInOptions = 1, kStatusPaused = 2 };
+void    NetSetStatus(Uint8 status);     ///< in Options, paused...: the others see it while they wait
+Uint8   NetPlayerStatus(int player);     ///< often, even in dialogs: "still here" to the others, and sends what's waiting
 Boolean NetHostGame(void);
 Boolean NetJoinGame(void);
 Boolean NetClientWaitForStart(void);

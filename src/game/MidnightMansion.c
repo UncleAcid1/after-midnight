@@ -2062,6 +2062,7 @@ void PauseGame(void)
     char text[255];
     SpritePtr dimP, pausedP, spriteP;
     short i, x, bottom, left;
+    NetSetStatus(kStatusPaused);           // (several computers: the others are told)
 
     if (gEditorIsRunning || gDialogBoxIsOpen || gGameIsPaused || !CanPauseSharedGame())
         return;
@@ -2142,6 +2143,7 @@ void PauseGame(void)
 
 void ResumeGame(void)
 {
+    NetSetStatus(kStatusPlaying);
     if (!gGameIsPaused)
         return;
     ExitPausedMode();

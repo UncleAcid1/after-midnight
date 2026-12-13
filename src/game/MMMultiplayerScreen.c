@@ -343,9 +343,13 @@ void EnterMultiplayerScreen(void)
             // the first time: player 1 on the controller that runs the menus, then the other
             // controllers, then the keyboard
         if (IsControllerConnected()) {
-            int first = ControllerMenuPad() >= 1 && ControllerMenuPad() <= GetNumControllers() ? ControllerMenuPad() - 1 : 0;
+            int first = ControllerSlotConnected(ControllerMenuPad() - 1) ? ControllerMenuPad() - 1 : 0, second;
+            while (first < 3 && !ControllerSlotConnected(first))
+                first++;
+            for (second = 0; second < 4 && (second == first || !ControllerSlotConnected(second)); second++)
+                ;
             gMP.inputs[0] = kSplitInputPad1 + first;
-            gMP.inputs[1] = GetNumControllers() > 1 ? kSplitInputPad1 + (first == 0 ? 1 : 0) : kSplitInputKeyboard;
+            gMP.inputs[1] = second < 4 ? kSplitInputPad1 + second : kSplitInputKeyboard;
         } else {
             gMP.inputs[0] = kSplitInputKeyboard;
             gMP.inputs[1] = kSplitInputKeyboardLeft;
@@ -539,13 +543,13 @@ static int AskControls(int player, Boolean adding)
 #endif
         if (input == kSplitInputKeyboardLeft && !ModeIsSplit() && gMP.inputs[player] != input)
             continue;
-        if (pad >= GetNumControllers() && (gMP.inputs[player] != input || adding))
+        if (!ControllerSlotConnected(pad) && (gMP.inputs[player] != input || adding))
             continue;
         if (input == kSplitInputKeyboard)
             snprintf(labels[n], sizeof(labels[n]), "%s", ModeIsSplit() ? "Arrow keys (the keys set in Options)" : "Keyboard");
         else if (input == kSplitInputKeyboardLeft)
             snprintf(labels[n], sizeof(labels[n]), "W A S D keys (F jump, G action, Tab map)");
-        else if (pad < GetNumControllers())
+        else if (ControllerSlotConnected(pad))
             snprintf(labels[n], sizeof(labels[n]), "Controller %d: %.18s", pad + 1, ControllerPadName(pad));
         else
             snprintf(labels[n], sizeof(labels[n]), "Controller %d (not plugged in)", pad + 1);
@@ -639,7 +643,7 @@ static void StartLocalGame(Boolean customMansion)
             ShowNote("Every player needs a profile: choose one for each player.");
             return;
         }
-        if (gMP.inputs[i] >= kSplitInputPad1 && gMP.inputs[i] - kSplitInputPad1 >= GetNumControllers()) {
+        if (gMP.inputs[i] >= kSplitInputPad1 && !ControllerSlotConnected(gMP.inputs[i] - kSplitInputPad1)) {
             char note[160];
             snprintf(note, sizeof(note), "%s isn't plugged in: plug it in, or give player %d other controls.",
                      InputName(gMP.inputs[i]), i + 1);
@@ -719,7 +723,7 @@ static void ContinueLocalSave(int index)
     int i;
 
     for (i = 0; i < gMP.numPlayers; i++)
-        if (gMP.inputs[i] >= kSplitInputPad1 && gMP.inputs[i] - kSplitInputPad1 >= GetNumControllers()) {
+        if (gMP.inputs[i] >= kSplitInputPad1 && !ControllerSlotConnected(gMP.inputs[i] - kSplitInputPad1)) {
             gMP.column = 1;
             ShowNote("A player's controller isn't plugged in: plug it in, or give them other controls.");
             return;
@@ -1660,7 +1664,7 @@ static void DrawPlayerRow(const Row *r, Boolean focused, float alpha)
     fields[0] = gMP.profiles[p][0] ? gMP.profiles[p] : "Choose...";
     fields[1] = GetCharacterNameByIndex(c);
     fields[2] = InputName(gMP.inputs[p]);
-    if (gMP.inputs[p] >= kSplitInputPad1 && gMP.inputs[p] - kSplitInputPad1 >= GetNumControllers()) {
+    if (gMP.inputs[p] >= kSplitInputPad1 && !ControllerSlotConnected(gMP.inputs[p] - kSplitInputPad1)) {
         static char missing[4][48];
         snprintf(missing[p], sizeof(missing[p]), "Pad %d unplugged", gMP.inputs[p] - kSplitInputPad1 + 1);
         fields[2] = missing[p];

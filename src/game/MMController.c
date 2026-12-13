@@ -21,10 +21,27 @@
 #define kMenuRepeatDelay    380     // ms before a held direction repeats
 #define kMenuRepeatRate     110
 
+/*  Each controller keeps its slot (controller 1-4, and so its player) while it's plugged in:
+    unplugging one leaves a hole rather than moving the others up, and plugging one back in puts
+    it in the slot a controller of its kind last had (else the first free one). */
 static SDL_GameController *gControllers[4];
+static SDL_JoystickGUID gSlotGUID[4];       // what was last in each slot
+static Boolean gSlotWasUsed[4];
 static SDL_JoystickID gPretendIDs[4];       // MM_DEBUG_VIRTUAL_PADS's controllers
 static int gNumPretend = 0;
-static int gNumControllers = 0;
+static int gNumControllers = 0;            // how many are plugged in (not the highest slot)
+
+/// The controller in a slot, or NULL (none there).
+static SDL_GameController *Pad(int slot)
+{
+    return slot >= 0 && slot < 4 ? gControllers[slot] : NULL;
+}
+
+/// Whether controller slot (0 = controller 1) has one plugged in.
+Boolean ControllerSlotConnected(int slot)
+{
+    return Pad(slot) != NULL;
+}
 static int gMenuPresses = 0;
 static Boolean gPadHeld[16];
 static Uint32 gRepeatAt[4];
@@ -196,10 +213,12 @@ static Boolean UsesPlayStationNames(void)
 #ifdef MM_PS3
     return true;
 #elif SDL_VERSION_ATLEAST(2, 0, 12)
-    int pad = gPads.menuPad >= 1 && gPads.menuPad <= gNumControllers ? gPads.menuPad - 1 : 0;
+    int pad = Pad(gPads.menuPad - 1) != NULL ? gPads.menuPad - 1 : 0;
     SDL_GameControllerType type;
 
-    if (gNumControllers == 0)
+    while (pad < 4 && Pad(pad) == NULL)
+        pad++;
+    if (pad >= 4)
         return false;
     type = SDL_GameControllerGetType(gControllers[pad]);
     return type == SDL_CONTROLLER_TYPE_PS3 || type == SDL_CONTROLLER_TYPE_PS4 || type == SDL_CONTROLLER_TYPE_PS5;
@@ -227,7 +246,7 @@ const char *ControllerPadName(int pad)
 {
     const char *name;
 
-    if (pad < 0 || pad >= gNumControllers)
+    if (Pad(pad) == NULL)
         return "";
     name = SDL_GameControllerName(gControllers[pad]);
     return name != NULL ? name : "Controller";
@@ -240,7 +259,7 @@ Uint32 ControllerLastActivity(int pad)
 
 void ControllerIdentify(int pad)
 {
-    if (pad >= 0 && pad < gNumControllers)
+    if (Pad(pad) != NULL)
         SDL_GameControllerRumble(gControllers[pad], 0x6000, 0xa000, 250);
 }
 
@@ -265,7 +284,7 @@ static int TurnPad(void)
 {
     int input = GetPlayerInput(GetActivePlayer());
 
-    if (input < kSplitInputPad1 || input - kSplitInputPad1 >= gNumControllers)
+    if (input < kSplitInputPad1 || Pad(input - kSplitInputPad1) == NULL)
         return -1;
     return input - kSplitInputPad1;
 }
@@ -282,6 +301,7 @@ Boolean KeyboardDrivesHero(void)
 }
 
 static Boolean IsInGameplay(void);
+static void SetMovementFromPad(void);
 
 /// Whether a controller's buttons and stick count now.
 static Boolean PadIsAllowed(int pad)
@@ -290,13 +310,13 @@ static Boolean PadIsAllowed(int pad)
 
     if (pad < 0 || SplitScreenActive())
         return true;            // split screen routes each controller to its player
-    if (IsLocalRelayGame() && TurnPad() >= 0) {
+    if (IsLocalRelayGame() && GetPlayerInput(GetActivePlayer()) >= kSplitInputPad1) {
         if (pad == TurnPad())
             return true;
         if (IsInGameplay())
-            return false;       // the others don't play
+            return false;       // the others don't play (even while that player's is unplugged)
     }
-    return menuPad < 0 || menuPad >= gNumControllers || pad == menuPad;
+    return Pad(menuPad) == NULL || pad == menuPad;
 }
 
 /// In a scrolling list, up/down (and the shoulders) move through the list as the arrow
@@ -336,8 +356,11 @@ void InitControllers(void)
     for (i = 0; i < SDL_NumJoysticks() && gNumControllers < 4; i++) {
         if (SDL_IsGameController(i)) {
             SDL_GameController *pad = SDL_GameControllerOpen(i);
-            if (pad != NULL)
+            if (pad != NULL) {
+                gSlotGUID[gNumControllers] = SDL_JoystickGetGUID(SDL_GameControllerGetJoystick(pad));
+                gSlotWasUsed[gNumControllers] = true;
                 gControllers[gNumControllers++] = pad;
+            }
         }
     }
     if (gSpriteWorldP != NULL)
@@ -360,44 +383,61 @@ static Boolean IsPretend(SDL_GameController *pad)
 static void AddController(int deviceIndex)
 {
     SDL_GameController *pad;
-    int i, at;
+    SDL_JoystickGUID guid;
+    int i, at = -1;
 
     if (!SDL_IsGameController(deviceIndex))
         return;
     pad = SDL_GameControllerOpen(deviceIndex);
     if (pad == NULL)
         return;
-    for (i = 0; i < gNumControllers; i++)
+    for (i = 0; i < 4; i++)
         if (gControllers[i] == pad)
             return;
-    if (IsPretend(pad)) {
-        if (gNumControllers < 4)
-            gControllers[gNumControllers++] = pad;
+    guid = SDL_JoystickGetGUID(SDL_GameControllerGetJoystick(pad));
+        // back where one of its kind was; else the first free slot
+    for (i = 0; i < 4 && at < 0; i++)
+        if (gControllers[i] == NULL && gSlotWasUsed[i] && memcmp(&gSlotGUID[i], &guid, sizeof(guid)) == 0)
+            at = i;
+    for (i = 0; i < 4 && at < 0; i++)
+        if (gControllers[i] == NULL)
+            at = i;
+    if (at < 0 && !IsPretend(pad)) {
+            // four in use: a real one takes the last pretend one's place
+        for (i = 3; i >= 0 && at < 0; i--)
+            if (gControllers[i] != NULL && IsPretend(gControllers[i])) {
+                gControllers[i] = NULL;
+                gNumControllers--;
+                at = i;
+            }
+    }
+    if (at < 0)
         return;
-    }
-    for (at = 0; at < gNumControllers && !IsPretend(gControllers[at]); at++)
-        ;
-    if (gNumControllers >= 4) {
-        if (at >= 4)
-            return;                     // four real ones already
-        gNumControllers--;              // the last pretend one makes room
-    }
-    for (i = gNumControllers; i > at; i--)
-        gControllers[i] = gControllers[i - 1];
     gControllers[at] = pad;
+    gSlotGUID[at] = guid;
+    gSlotWasUsed[at] = true;
     gNumControllers++;
+    printf("Controller %d plugged in: %s\n", at + 1, SDL_GameControllerName(pad) ? SDL_GameControllerName(pad) : "?");
 }
 
 static void RemoveController(SDL_JoystickID id)
 {
-    int i, j;
+    int i;
 
-    for (i = 0; i < gNumControllers; i++) {
-        if (SDL_JoystickInstanceID(SDL_GameControllerGetJoystick(gControllers[i])) == id) {
+    for (i = 0; i < 4; i++) {
+        if (gControllers[i] != NULL &&
+            SDL_JoystickInstanceID(SDL_GameControllerGetJoystick(gControllers[i])) == id) {
             SDL_GameControllerClose(gControllers[i]);
-            for (j = i; j < gNumControllers - 1; j++)
-                gControllers[j] = gControllers[j + 1];
+            gControllers[i] = NULL;         // (the slot waits for it: the others keep theirs)
             gNumControllers--;
+            printf("Controller %d unplugged\n", i + 1);
+            if (id == gLastPadID) {         // nothing it held stays held
+                memset(gPadHeld, 0, sizeof(gPadHeld));
+                gHeldDir = 0;
+                gLastPadID = -1;
+                if (IsInGameplay())
+                    SetMovementFromPad();
+            }
             break;
         }
     }
@@ -419,7 +459,7 @@ void Rumble(int kind)
         // the controller of whoever is playing: the turn's in co-op on one computer, else the
         // last one used (none before any was)
     pad = IsLocalRelayGame() ? TurnPad() : ControllerIndexForInstanceID(gLastPadID);
-    if (pad < 0 || pad >= gNumControllers)
+    if (Pad(pad) == NULL)
         return;
     (void)i;
     SDL_GameControllerRumble(gControllers[pad], kinds[kind].low, kinds[kind].high, kinds[kind].ms);
@@ -608,8 +648,8 @@ static void HandleStick(void)
     SDL_GameController *pad = NULL;
     int i, dir, newDirs;
 
-    for (i = 0; i < gNumControllers; i++)
-        if (SDL_JoystickInstanceID(SDL_GameControllerGetJoystick(gControllers[i])) == gLastPadID)
+    for (i = 0; i < 4; i++)
+        if (gControllers[i] != NULL && SDL_JoystickInstanceID(SDL_GameControllerGetJoystick(gControllers[i])) == gLastPadID)
             pad = gControllers[i];
     if (pad == NULL)
         return;
@@ -660,6 +700,10 @@ static Boolean AcceptPadEvent(SDL_JoystickID id, Boolean active)
 
     if (active && pad >= 0 && pad < 4)
         gPadActivity[pad] = SDL_GetTicks() | 1;
+    if (getenv("MM_DEBUG_PAD_LOG") != NULL && active)      // testing aid: who moved what
+        printf("Pad log: controller %d %s (turn: player %d, their controls %d, gameplay %d)\n", pad + 1,
+               PadIsAllowed(pad) ? "accepted" : "ignored", GetActivePlayer() + 1,
+               GetPlayerInput(GetActivePlayer()) - kSplitInputPad1 + 1, (int)IsInGameplay());
     if (!PadIsAllowed(pad))
         return false;
     if (id != gLastPadID && !active && gLastPadID != -1)
@@ -678,6 +722,7 @@ static Boolean AcceptPadEvent(SDL_JoystickID id, Boolean active)
 void ControllerTurnChanged(void)
 {
     memset(gPadHeld, 0, sizeof(gPadHeld));
+    memset(gGamepad, 0, sizeof(gGamepad));      // (the last player's d-pad isn't the next one's)
     gHeldDir = 0;
     gLastPadID = -1;
     if (IsLocalRelayGame())
@@ -944,6 +989,8 @@ void ControllerFrame(void)
 void MMControllerShareState(void (*share)(void *, size_t))
 {
     share(gControllers, sizeof(gControllers));
+    share(gSlotGUID, sizeof(gSlotGUID));
+    share(gSlotWasUsed, sizeof(gSlotWasUsed));
     share(&gNumControllers, sizeof(gNumControllers));
 }
 
@@ -973,8 +1020,36 @@ Boolean DebugVirtualPadKey(const SDL_Event *event)
     if (getenv("MM_DEBUG_VIRTUAL_PADS") == NULL || (event->type != SDL_KEYDOWN && event->type != SDL_KEYUP) ||
         event->key.repeat)
         return false;
+        // Shift-F1...F4: unplug pretend controller 1-4 (the one in that slot), or plug it back in
+    if (event->type == SDL_KEYDOWN && (event->key.keysym.mod & KMOD_SHIFT) && event->key.keysym.sym >= SDLK_F1 &&
+        event->key.keysym.sym <= SDLK_F4) {
+        static int unpluggedSlot[4] = { -1, -1, -1, -1 };
+        int slot = event->key.keysym.sym - SDLK_F1, d, n;
+        if (Pad(slot) != NULL && IsPretend(Pad(slot))) {
+            SDL_JoystickID id = SDL_JoystickInstanceID(SDL_GameControllerGetJoystick(Pad(slot)));
+            for (d = 0, n = SDL_NumJoysticks(); d < n; d++)
+                if (SDL_JoystickGetDeviceInstanceID(d) == id) {
+                    printf("Testing: unplugging pretend controller %d\n", slot + 1);
+                    SDL_JoystickDetachVirtual(d);
+                    unpluggedSlot[slot] = slot;
+                    break;
+                }
+        } else if (Pad(slot) == NULL && unpluggedSlot[slot] >= 0 && gNumPretend > 0) {
+            d = SDL_JoystickAttachVirtual(SDL_JOYSTICK_TYPE_GAMECONTROLLER, SDL_CONTROLLER_AXIS_MAX,
+                                          SDL_CONTROLLER_BUTTON_MAX, 0);
+            if (d >= 0) {
+                printf("Testing: plugging pretend controller %d back in\n", slot + 1);
+                if (gNumPretend < 4)
+                    gPretendIDs[gNumPretend++] = SDL_JoystickGetDeviceInstanceID(d);
+                else
+                    gPretendIDs[slot] = SDL_JoystickGetDeviceInstanceID(d);
+                unpluggedSlot[slot] = -1;
+            }
+        }
+        return true;
+    }
     for (i = 0; i < SDL_arraysize(keys); i++) {
-        if (keys[i].key == event->key.keysym.sym && keys[i].pad < gNumControllers) {
+        if (keys[i].key == event->key.keysym.sym && Pad(keys[i].pad) != NULL) {
             SDL_Joystick *joy = SDL_GameControllerGetJoystick(gControllers[keys[i].pad]);
             SDL_JoystickSetVirtualButton(joy, keys[i].button, event->type == SDL_KEYDOWN);
             return true;
@@ -988,8 +1063,8 @@ int ControllerIndexForInstanceID(SDL_JoystickID id)
 {
     int i;
 
-    for (i = 0; i < gNumControllers; i++)
-        if (SDL_JoystickInstanceID(SDL_GameControllerGetJoystick(gControllers[i])) == id)
+    for (i = 0; i < 4; i++)
+        if (gControllers[i] != NULL && SDL_JoystickInstanceID(SDL_GameControllerGetJoystick(gControllers[i])) == id)
             return i;
     return -1;
 }

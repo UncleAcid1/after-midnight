@@ -58,7 +58,7 @@
 #define kVersionMark    'V'         ///< after the roster: then kNetVersion (older hosts send neither)
 #define kBeaconMagic    "MMHD-LAN 4"
 #define kMaxFoundGames  16
-#define kMaxQueuedFrames 4096
+#define kMaxQueuedFrames 36000      ///< ten minutes behind (a watcher in Options) before giving up
 #define kMaxLinks       (kMaxPlayers - 1)
 #define kLinkBufSize    70000
 #define kLinkOutSize    262144      ///< what may wait to be sent to one computer; more: it's gone
@@ -70,7 +70,8 @@ enum {
     kMsgNoMansion = 8, kMsgChat = 9, kMsgRoster = 10, kMsgFrom = 11, kMsgLeft = 12, kMsgTeam = 13,
     kMsgRoomSnap = 14,      // 15-19: Arcade Split Screen team saves (MMExtras.h, MMTeamSave.c)
     kMsgRefused = 20,       ///< host to a guest it won't take: why (text)
-    kMsgPing = 21           ///< "still here" (to the computer at the other end only, not passed on)
+    kMsgPing = 21,          ///< "still here" (to the computer at the other end only, not passed on)
+    kMsgStatus = 22         ///< what a player is doing outside play (in Options, paused): kStatus...
 };
 
 typedef struct NetFrame {
@@ -154,6 +155,7 @@ typedef struct NetSession {
     Boolean removed[kMaxPlayers];       ///< taken out of the game (MultiplayerPlayerLeft)
     Boolean hostGone;           ///< guest: the host's computer is gone (it links everyone)
     Boolean aloneAsked;         ///< "continue alone?" was asked
+    Uint8   status[kMaxPlayers];        ///< kStatusInOptions, kStatusPaused (for "Waiting for Ann (in Options)")
     Boolean outOfOrder;         ///< a frame came from a player without the turn, or one went missing
     char    refusal[256];       ///< guest: why the host wouldn't take this computer
 } NetSession;
@@ -682,6 +684,10 @@ static void HandleMessage(NetLink *link, int from, Uint8 type, const Uint8 *payl
                 gNet.startReceived = true;
             }
             break;
+        case kMsgStatus:
+            if (length >= 1 && from >= 0 && from < kMaxPlayers)
+                gNet.status[from] = payload[0];
+            break;
         case kMsgReady:
             if (length >= 1 && from >= 0 && from < kMaxPlayers)
                 gNet.beaten[from] = payload[0];
@@ -748,7 +754,7 @@ static void HandleMessage(NetLink *link, int from, Uint8 type, const Uint8 *payl
         // the host passes on what the others need to hear
     if (gNet.isHost && link != NULL && link->player >= 0 && from == link->player &&
         (type == kMsgFrame || type == kMsgSave || type == kMsgPhantom || type == kMsgChat || type == kMsgReady ||
-         type == kMsgNoMansion || type == kMsgTeam || type == kMsgRoomSnap))
+         type == kMsgNoMansion || type == kMsgTeam || type == kMsgRoomSnap || type == kMsgStatus))
         ForwardToOthers(from, type, payload, length);
 }
 
@@ -1559,6 +1565,7 @@ void NetGameStarted(void)
     gNet.frame = 0;
     gNet.fellBehind = gNet.outOfOrder = false;
     gNet.hostGone = gNet.aloneAsked = false;
+    memset(gNet.status, 0, sizeof(gNet.status));
     for (p = 0; p < kMaxPlayers; p++) {
         gNet.framesEnd[p] = gNet.leftEnd[p] = 0;
         gNet.leftEndKnown[p] = gNet.removalSent[p] = gNet.removed[p] = false;
@@ -1877,7 +1884,13 @@ static Uint32 StateChecksum(void)
         gHeroSpriteLayerP, gHeroOnPlatformSpriteLayerP, gEnemySpriteLayerP, gLadybugSpriteLayerP, gBirdSpriteLayerP,
         gMedusaSpriteLayerP, gEyeballSpriteLayerP, gSnakeSpriteLayerP, gGhostSpriteLayerP, gBigSpiderSpriteLayerP,
         gObjectSpriteLayerP, gVertMovingPlatformSpriteLayerP, gHorizMovingPlatformSpriteLayerP,
-        gFallingPlatformSpriteLayerP, gZapperBeamSpriteLayerP, gFlameSpriteLayerP
+        gFallingPlatformSpriteLayerP, gZapperBeamSpriteLayerP, gFlameSpriteLayerP,
+            // (everything else that plays: traps, switches, doors, the hero dying...)
+        gDyingMedusaSpriteLayerP, gSpyVsSpySpriteLayerP, gSkeletonBonesSpriteLayerP, gWebTrappedSpriteLayerP,
+        gTrapDoorSpriteLayerP, gOpenTrapDoorSpriteLayerP, gDisappearingBlockSpriteLayerP,
+        gMovingPlatformBlockerSpriteLayerP, gLeverSpriteLayerP, gBrickSwitchSpriteLayerP, gDoorSpriteLayerP,
+        gOpenedDoorSpriteLayerP, gStatueSpriteLayerP, gSavePedestalSpriteLayerP, gDeadHeroSpriteLayerP,
+        gExitSpriteLayerP
     };
     Uint32 h = 2166136261u;
     long seed = 0;
@@ -1951,6 +1964,18 @@ static Uint32 StateChecksum(void)
     h = HashInt(h, gCurrentLevel);
     h = HashInt(h, GetHeroSprite() != NULL ? HERO(GetHeroSprite())->isDead : -1);
     h = HashInt(h, GetActivePlayer());
+    if (GetHeroSprite() != NULL) {      // what the hero is doing, beyond where it is
+        HeroSpritePtr hp = HERO(GetHeroSprite());
+        h = HashInt(h, hp->onGround | hp->isJumping << 1 | hp->isDoingPushups << 2 | hp->isLanding << 3 |
+                       (hp->platformP != NULL) << 4 | hp->canJump << 5 | hp->facingRight << 6);
+        h = HashInt(h, hp->deathType);
+        h = HashInt(h, hp->ladderDirection);
+        h = HashInt(h, hp->jumpFrameCount);
+        h = HashFloat(h, hp->jumpHorizDelta);
+        h = HashFloat(h, hp->jumpVertDelta);
+    }
+    h = HashInt(h, gSilverFloorIsActive | gGoldFloorIsActive << 1);
+    h = HashInt(h, gCurConveyorBeltDirection);
     if (dump != NULL && GetHeroSprite() != NULL) {
         SpritePtr hs = GetHeroSprite();
         HeroSpritePtr hp = HERO(hs);
@@ -2398,15 +2423,38 @@ void NetPeerLeftDuringGame(void)
     told = false;
 }
 
-/// A watcher pressed Escape: leave the game?
+/// This player is in Options, or paused, or back (0): the others say so while they wait.
+void NetSetStatus(Uint8 status)
+{
+    if (!NetGameActive() || gNet.status[gNet.localPlayer] == status)
+        return;
+    gNet.status[gNet.localPlayer] = status;
+    SendMessage(kMsgStatus, &status, 1);
+}
+
+Uint8 NetPlayerStatus(int player)
+{
+    return NetGameActive() && player >= 0 && player < kMaxPlayers ? gNet.status[player] : 0;
+}
+
+/// A watcher pressed Escape: Options (their game catches up afterwards), leave, or back.
 void NetAskToLeave(void)
 {
-    char message[200];
+    static const char *choices[] = { "Back to the game", "Options", "Leave the game" };
+    char title[200];
+    int choice;
 
-    snprintf(message, sizeof(message), "It's %s's turn. Leave the game?", NetPlayerName(GetActivePlayer()));
-    if (MMDoCustomDialog(gSpriteWorldP, message, 1) == 2) {
-        SendMessage(kMsgBye, NULL, 0);
-        gEndGame = true;
+    snprintf(title, sizeof(title), "It's %s's turn", NetPlayerName(GetActivePlayer()));
+    choice = DoSimpleChoiceDialog(title, choices, 3, 0);
+    if (choice == 1) {
+        MMDoOptionsDialog();
+    } else if (choice == 2) {
+        snprintf(title, sizeof(title), "Leave the game? %s", MultiplayerPlayersRemaining() > 2 ?
+                 "The others will carry on without you." : "");
+        if (MMDoCustomDialog(gSpriteWorldP, title, 1) == 2) {
+            SendMessage(kMsgBye, NULL, 0);
+            gEndGame = true;
+        }
     }
 }
 
@@ -2414,6 +2462,8 @@ void NetAskToLeave(void)
 
 Boolean NetPump(void) { return false; }
 void NetKeepAlive(void) {}
+void NetSetStatus(Uint8 status) { (void)status; }
+Uint8 NetPlayerStatus(int player) { (void)player; return 0; }
 Boolean NetPlayedTogether(void) { return false; }
 void NetDebugNote(const char *format, ...) { (void)format; }
 void NetRedrawWhileWaiting(void) {}

@@ -747,7 +747,9 @@ void MultiplayerDrawPlayArea(SpriteWorldPtr w)
         bannerP = MakeLabel("Action Man", 30, yellow);
     who = GetPlayerDisplayName(gMulti.active);
     if (NetIsWaitingLong())
-        snprintf(text, sizeof(text), "Waiting for %s...", who);
+        snprintf(text, sizeof(text), "Waiting for %s%s...", who,
+                 NetPlayerStatus(gMulti.active) == kStatusInOptions ? " (in Options)" :
+                 NetPlayerStatus(gMulti.active) == kStatusPaused ? " (paused)" : "");
     else
         snprintf(text, sizeof(text), "It is %s's turn", who);
     DrawLabel(turnP, text, 0, (short)(height - (turnIsLarge ? 22 : 14)), (short)(width - 6), (short)(height - 4), 1,

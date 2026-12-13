@@ -1479,6 +1479,7 @@ void MMDoOptionsDialog(void)
     if (!gMainSpritesAreLoaded)
         return;
 
+    NetSetStatus(kStatusInOptions);         // (several computers: the others are told)
     fadeLayerWasVisible = gFadeToBlackSpriteLayerP->layerIsVisible;
     SWSetSpriteLayerVisible(gFadeToBlackSpriteLayerP, false);
     saveZoomH = gSpriteWorldP->zoomH;
@@ -1532,6 +1533,8 @@ void MMDoOptionsDialog(void)
             SWProcessSpriteWorld(gSpriteWorldP);
             SWAnimateSpriteWorld(gSpriteWorldP);
             ProcessSDLEvents();
+            if (NetGameActive())
+                NetPump();          // (the others' frames wait in the queue; this game catches up after)
             mouseDown = MMGetMouse(&mouse);
             SWConvertCoordinates(gSpriteWorldP, &mouse);
             if (!gSpriteWorldP->frameHasOccurred)
@@ -1623,6 +1626,7 @@ void MMDoOptionsDialog(void)
 #endif
     }
     SetMMEventCallback(NULL);
+    NetSetStatus(gGameIsPaused ? kStatusPaused : kStatusPlaying);
     if (openControllers && !gQuitGame) {
         DoControllersDialog();
         MMDoOptionsDialog();
