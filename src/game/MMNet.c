@@ -1680,6 +1680,7 @@ void NetEndSession(void)
 // ---------------------------------------------------------------------------
 // Playing
 
+static Uint16 KeysMask(void);
 static Uint32 HashBytes(Uint32 h, const void *data, size_t n)
 {
     const Uint8 *p = (const Uint8 *)data;
@@ -1733,6 +1734,20 @@ static Uint32 StateChecksum(void)
     long seed = 0;
     int i;
     SpritePtr s;
+    static FILE *dump = NULL;         // testing aid: MM_DEBUG_CHECKSUM=all, every part of every frame
+    static int dumpChecked = 0;
+
+    if (!dumpChecked) {
+        const char *c = getenv("MM_DEBUG_CHECKSUM"), *log = getenv("MM_DEBUG_NET_LOG");
+        char path[1024];
+        dumpChecked = 1;
+        if (c != NULL && strcmp(c, "all") == 0 && log != NULL) {
+            snprintf(path, sizeof(path), "%s.dump", log);
+            dump = fopen(path, "w");
+        }
+    }
+    if (dump != NULL)
+        fprintf(dump, "== frame %u\n", (unsigned)gNet.frame);
 
     Uint64 random = SWGetRandomState();
     TileMapStructPtr map;
@@ -1751,6 +1766,12 @@ static Uint32 StateChecksum(void)
                 h = HashFloat(h, s->drawData->horizMoveDelta);
                 h = HashFloat(h, s->drawData->vertMoveDelta);
             }
+            if (dump != NULL)
+                fprintf(dump, "L%d %d,%d,%d,%d f%ld m%d %.4f,%.4f d%.4f,%.4f\n", i, s->destFrameRect.left,
+                        s->destFrameRect.top, s->destFrameRect.right, s->destFrameRect.bottom, (long)s->curFrameIndex,
+                        (int)s->moveProcHasFired, s->drawData ? s->drawData->horizLoc : 0.0,
+                        s->drawData ? s->drawData->vertLoc : 0.0, s->drawData ? s->drawData->horizMoveDelta : 0.0,
+                        s->drawData ? s->drawData->vertMoveDelta : 0.0);
         }
         h = HashInt(h, i);
     }
@@ -1763,7 +1784,11 @@ static Uint32 StateChecksum(void)
             if (map->tileMap[row] != NULL)
                 for (col = 0; col < map->numCols; col++)
                     h = HashInt(h, map->tileMap[row][col]);
+        if (dump != NULL)
+            fprintf(dump, "tile layer %d %08x\n", i, (unsigned)h);
     }
+    if (dump != NULL)
+        fprintf(dump, "tiles %08x\n", (unsigned)h);
     GetSeed(&seed);
     h = HashInt(h, seed);
     h = HashU64(h, random);
@@ -1774,6 +1799,27 @@ static Uint32 StateChecksum(void)
     h = HashInt(h, gCurrentLevel);
     h = HashInt(h, GetHeroSprite() != NULL ? HERO(GetHeroSprite())->isDead : -1);
     h = HashInt(h, GetActivePlayer());
+    if (dump != NULL && GetHeroSprite() != NULL) {
+        SpritePtr hs = GetHeroSprite();
+        HeroSpritePtr hp = HERO(hs);
+        fprintf(dump, "hero fi%ld ft%ld tl%lu fp%p mp%p og%d wog%d jmp%d push%d land%d fst%d lgv%d pd%d pl%d "
+                "ukd%d dkd%d cdp%d cj%d jbf%d idle%d,%d,%d,%d,%d,%d plat%p silver%d gold%d keys%04x pad%d%d%d%d\n",
+                (long)hs->curFrameIndex, (long)hs->frameTimeInterval, hs->timeOfLastFrameChange,
+                (void *)hs->frameChangeProc, (void *)hs->spriteMoveProc, hp->onGround, hp->wasOnGround, hp->isJumping,
+                hp->isDoingPushups, hp->isLanding, hp->fallStartTop, hp->lastGroundVertLoc, hp->pushupDelay,
+                hp->pushupsLeft, hp->upKeyDelay, hp->downKeyDelay, hp->canDoPushups, hp->canJump,
+                hp->jumpBufferFrames, hp->idleState, hp->idleDelay, hp->blinkTimer, hp->lookTimer,
+                hp->lookAroundTimer, hp->sleepTimer, (void *)hp->platformP, gSilverFloorIsActive,
+                gGoldFloorIsActive, (unsigned)KeysMask(), gGamepad[0], gGamepad[1], gGamepad[2], gGamepad[3]);
+        fprintf(dump, "clock %lu\n", gSpriteWorldP ? gSpriteWorldP->runningTimeCount : 0);
+    }
+    if (dump != NULL) {
+        fprintf(dump, "seed %ld random %016llx numFrames %ld score %ld lives %d items %d level %d dead %d player %d "
+                "-> %08x\n", seed, (unsigned long long)random, (long)gNumFrames, (long)gScore, gNumLivesLeft,
+                gNumItemsBeingCarried, gCurrentLevel, GetHeroSprite() != NULL ? HERO(GetHeroSprite())->isDead : -1,
+                GetActivePlayer(), (unsigned)h);
+        fflush(dump);
+    }
     if (getenv("MM_DEBUG_CHECKSUM") != NULL && gNet.frame % 60 == 0) {    // testing aid: what's compared
         SpritePtr heroP = GetHeroSprite();
         printf("checksum frame %u: %08x score %ld lives %d items %d level %d seed %ld random %08x%08x "
@@ -1810,6 +1856,10 @@ static Uint16 KeysMask(void)
     for (i = kKeyUp; i <= kKeyAction; i++)
         if (gKeys[i])
             mask |= (Uint16)(1 << i);
+        // the controller's d-pad too: play reads it (ladders, crouching)
+    for (i = kKeyUp; i <= kKeyLeft; i++)
+        if (gGamepad[i])
+            mask |= (Uint16)(1 << (12 + i));
     return mask;
 }
 
@@ -1946,6 +1996,8 @@ void NetFrameBegin(void)
             }
             for (i = kKeyUp; i <= kKeyAction; i++)
                 gKeys[i] = (f->keys >> i) & 1;
+            for (i = kKeyUp; i <= kKeyLeft; i++)
+                gGamepad[i] = (f->keys >> (12 + i)) & 1;
             for (i = 0; i < f->numEvents; i++)
                 ApplyFrameEvent(f->events[i]);
             SWFixedClockTick(gSpriteWorldP);
@@ -1978,6 +2030,7 @@ void NetTurnChanged(void)
     if (!NetGameActive())
         return;
     ResetKeys();
+    memset(gGamepad, 0, sizeof(gGamepad));      // (the last player's d-pad, which came with the frames)
     gNet.numPending = 0;
 }
 

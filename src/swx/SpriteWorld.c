@@ -1204,11 +1204,42 @@ static void SWDrawWorldContents(SpriteWorldPtr w)
     SWPaintRectToSidesOfWorldRect(w);
 }
 
+/*  A frame not drawn (a computer catching up in a shared game): the sprites still take their
+    new places as "where they were" (oldFrameRect), as drawing them does, because play reads it
+    (falling, leaving the room), and every computer must see the same. */
+static void SWSettleUndrawnSprites(SpriteWorldPtr w)
+{
+    SpriteLayerPtr layerP;
+    SpritePtr s, rider;
+
+    for (layerP = w->headSpriteLayerP; layerP != NULL; layerP = layerP->nextSpriteLayerP) {
+        if (!layerP->layerIsVisible)
+            continue;
+        for (s = layerP->headSpriteP; s != NULL; s = s->nextSpriteP) {
+            if (!s->isVisible)
+                continue;
+            rider = s->mountedSpriteP;
+            if (rider != NULL && rider->isVisible && s->mountIsDrawn) {
+                rider->deltaFrameRect = rider->destFrameRect;
+                rider->oldFrameRect = rider->destFrameRect;
+                rider->needsToBeDrawn = false;
+                rider->needsToBeErased = false;
+            }
+            s->deltaFrameRect = s->destFrameRect;
+            s->oldFrameRect = s->destFrameRect;
+            s->needsToBeDrawn = false;
+            s->needsToBeErased = false;
+        }
+    }
+}
+
 /// Draws the frame that SWProcessSpriteWorld produced, if one occurred, and shows it.
 void SWAnimateSpriteWorld(SpriteWorldPtr spriteWorldP)
 {
     SW_ASSERT(spriteWorldP != NULL);
     gSWCurrentSpriteWorld = spriteWorldP;
+    if (spriteWorldP->frameHasOccurred && gSWSkipDrawing)
+        SWSettleUndrawnSprites(spriteWorldP);
     if (spriteWorldP->frameHasOccurred && !gSWSkipDrawing) {
         if (spriteWorldP->deadSpriteLayerP->headSpriteP != NULL)
             SWAddSpriteLayer(spriteWorldP, spriteWorldP->deadSpriteLayerP);

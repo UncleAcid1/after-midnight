@@ -1279,6 +1279,43 @@ void RunAnimation(void)
     UpdateMenuBar();
 }
 
+/*  Testing aid: MM_DEBUG_TOUR=<n> takes the hero to a neighbouring room every n game frames,
+    wandering the whole mansion (with random keys, a quick test of every room's set-up). The way
+    is picked from the frame counter, so in a game on several computers (where each sets it) every
+    computer goes the same way at the same frame. */
+static void DebugTourStep(void)
+{
+    static long every = -1;
+    static const short dRow[] = { 0, 0, -1, 1 }, dCol[] = { -1, 1, 0, 0 };
+    short row, col, newLevel, newResID;
+    unsigned long pick;
+    int i, d;
+
+    if (every < 0) {
+        const char *tour = getenv("MM_DEBUG_TOUR");
+        every = tour != NULL ? atol(tour) : 0;
+    }
+    if (every <= 0 || gNumFrames % every != 0 || SplitScreenActive() || GetHeroSprite() == NULL ||
+        HERO(GetHeroSprite())->isDead || gGameOver || gEndGame || gBeatTheMansion)
+        return;
+    pick = (unsigned long)(gNumFrames / every) * 2654435761u;
+    for (i = 0; i < 4; i++) {
+        d = (int)((pick >> 7) + (unsigned long)i) % 4;
+        GEGetRowAndColFromLevelNumber(gCurrentLevel, &row, &col, 200);
+        newLevel = GEGetLevelNumberFromRowAndCol((short)(row + dRow[d]), (short)(col + dCol[d]), 200);
+        newResID = GEGetLevelResID(newLevel, 1, 200);
+        if (row + dRow[d] < 0 || col + dCol[d] < 0 || !Resource1Exists("TMAP", newResID))
+            continue;
+        printf("Tour: frame %ld, room %d -> %d\n", (long)gNumFrames, gCurrentLevel, newLevel);
+        gLastLevelExited = gCurrentLevel;
+        LoadLevel(newLevel, false);
+        SetUpLevelForPlaying();
+        DrawLevel();
+        SaveStartingPosition(GetHeroSprite());
+        return;
+    }
+}
+
 /*  One step of gameplay: move and draw everything, check collisions, update score,
     lives and the FPS monitor (which turns on frame skipping or drops glows and shadows
     on slow machines), then handle game over / end of mansion. */
@@ -1388,6 +1425,7 @@ void RunAnimationCore(void)
             RestartLevel();
             gRestartLevel = false;
         }
+        DebugTourStep();
     }
 
     if (SplitScreenActive() && SplitTakeGameEnd())
