@@ -534,6 +534,8 @@ int  NetLocalPlayer(void);
 Boolean NetPump(void);
 Boolean NetPlayedTogether(void);
 Boolean MapOrPauseMustWait(Boolean pause);   ///< several computers, mid-frame: later (MidnightMansion.c)
+Boolean InSharedGameFrame(void);             ///< several computers, mid-frame (MidnightMansion.c)
+void MapNoteSharedRoom(void);                ///< several computers: a picture of the room for the map (GameMap.c)
 void    NetDebugNote(const char *format, ...);    ///< testing aid: a line in the checksum dump  ///< a game on several computers (also once the others have gone)
 void    NetKeepAlive(void);
 enum { kStatusPlaying = 0, kStatusInOptions = 1, kStatusPaused = 2 };

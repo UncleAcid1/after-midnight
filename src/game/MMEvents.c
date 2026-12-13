@@ -24,16 +24,45 @@ static Boolean musicWasPlaying;
 
 Boolean gControllerHidesCursor = false;
 
+/*  A game on several computers: keys pressed or let go while a frame is being played (a fade
+    inside the frame reads events) wait for the next frame. The rest of the frame would otherwise
+    see them on this computer only: the player with the turn sent the keys as the frame began, and
+    a watcher's game takes them from that frame. (Not while a dialog is up, which waits for keys.) */
+static Boolean gHeldKeysPending = false;
+static Boolean gHeldKeys[sizeof(gKeys)], gHeldGamepad[sizeof(gGamepad)];
+
 void ProcessSDLEvents(void)
 {
     SDL_Event event;
+    Boolean hold, frameKeys[sizeof(gKeys)], frameGamepad[sizeof(gGamepad)];
 
     NetKeepAlive();                     // a game on several computers: "still here" to the others
     if (SplitPumpPlayerEvents())        // split screen: this player's own input
         return;
+    hold = InSharedGameFrame() && !gDialogBoxIsOpen;
+    if (hold) {
+        memcpy(frameKeys, gKeys, sizeof(gKeys));
+        memcpy(frameGamepad, gGamepad, sizeof(gGamepad));
+        if (gHeldKeysPending) {         // (on from the last of these, still in this frame)
+            memcpy(gKeys, gHeldKeys, sizeof(gKeys));
+            memcpy(gGamepad, gHeldGamepad, sizeof(gGamepad));
+        }
+    } else if (gHeldKeysPending) {
+        memcpy(gKeys, gHeldKeys, sizeof(gKeys));
+        memcpy(gGamepad, gHeldGamepad, sizeof(gGamepad));
+        gHeldKeysPending = false;
+    }
     while (SDL_PollEvent(&event))
         MyHandleSDLEvent(&event);
     ControllerFrame();
+    if (hold && (memcmp(frameKeys, gKeys, sizeof(gKeys)) != 0 || memcmp(frameGamepad, gGamepad, sizeof(gGamepad)) != 0 ||
+                 gHeldKeysPending)) {
+        memcpy(gHeldKeys, gKeys, sizeof(gKeys));
+        memcpy(gHeldGamepad, gGamepad, sizeof(gGamepad));
+        memcpy(gKeys, frameKeys, sizeof(gKeys));
+        memcpy(gGamepad, frameGamepad, sizeof(gGamepad));
+        gHeldKeysPending = true;
+    }
     MMSyncHardwareCursor();
 }
 
@@ -720,6 +749,7 @@ void ResetKeys(void)
     gKeys[kKeyZoomOut] = false;
     memcpy(gGamepad, gKeys, 11);
     gEscapeKey = false;
+    gHeldKeysPending = false;
 }
 
 void ToggleFullscreen(void)

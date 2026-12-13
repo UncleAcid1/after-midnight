@@ -1344,6 +1344,12 @@ static void DebugTourStep(void)
     change this computer's game halfway through the frame.) */
 static Boolean gInAnimationCore = false, gMapWanted = false, gPauseWanted = false;
 
+/// A game on several computers, in the middle of playing a frame.
+Boolean InSharedGameFrame(void)
+{
+    return gInAnimationCore && NetGameActive();
+}
+
 Boolean MapOrPauseMustWait(Boolean pause)
 {
     if (!NetGameActive() || !gInAnimationCore)
@@ -1359,6 +1365,7 @@ static void RunAnimationCoreInFrame(void);
 
 void RunAnimationCore(void)
 {
+    MapNoteSharedRoom();                // several computers: the room's picture for the map
     if (gMapWanted || gPauseWanted) {       // (asked for during the last frame)
         Boolean map = gMapWanted, pause = gPauseWanted;
         gMapWanted = gPauseWanted = false;
