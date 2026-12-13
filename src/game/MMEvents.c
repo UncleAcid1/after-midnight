@@ -110,7 +110,7 @@ static void HandleJoyButton(const SDL_JoyButtonEvent *e)
     if (e->button == 7 && e->state == SDL_PRESSED) {
         if (IsMapScreenActive())
             ExitInGameMapScreen(true);
-        else if (gCurrentGameMode == kPlayingGameMode)
+        else if (gCurrentGameMode == kPlayingGameMode && !MapOrPauseMustWait(false))
             SetUpInGameMapScreen();
     }
 
@@ -465,7 +465,7 @@ Boolean HandleKeyUpDownEvent(int scancode, SDL_Keycode sym, Boolean isDown, Bool
                     return true;
                 }
             } else if (gCurrentGameMode == kPlayingGameMode && gKeyPrefs.primaryKeys[8] == scancode &&
-                       !gCustomDialogIsVisible) {
+                       !gCustomDialogIsVisible && !MapOrPauseMustWait(false)) {
                 SetUpInGameMapScreen();
             }
         }

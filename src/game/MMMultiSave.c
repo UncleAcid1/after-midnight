@@ -70,7 +70,7 @@ static int CurrentGroup(char ids[][16], char names[][64], int *characters)
     for (p = 0; p < n && p < kMaxPlayers; p++) {
         snprintf(names[p], 64, "%s", GetPlayerProfileName(p));
         characters[p] = GetPlayerCharacter(p);
-        if (NetIsConnected() || NetGameActive())
+        if (NetIsConnected() || NetGameActive() || NetPlayedTogether())
             snprintf(ids[p], 16, "%s", NetPlayerID(p));
         else
             snprintf(ids[p], 16, "%s", OnlineProfileID(names[p]));

@@ -1331,18 +1331,25 @@ void MakeRoomDarkOrLight(Boolean makeDark, Boolean wasDark)
     gRoomIsDark = makeDark;
 }
 
+Boolean gKeepLifeOnRestart = false;
+
 /// After dying: lose a life and reappear, or game over.
 void RestartLevel(void)
 {
     SpritePtr heroP;
 
     gHeroLandedThisFrame = false;
-    if (gNumLivesLeft < 1) {
-        gGameOver = true;
-        return;
+    if (gKeepLifeOnRestart) {
+            // a player left during their turn (several computers): the next one, no life lost
+        gKeepLifeOnRestart = false;
+    } else {
+        if (gNumLivesLeft < 1) {
+            gGameOver = true;
+            return;
+        }
+        if (!ExtrasKeepLife())          // "Nine-Lived Malone"
+            gNumLivesLeft--;
     }
-    if (!ExtrasKeepLife())          // "Nine-Lived Malone"
-        gNumLivesLeft--;
     MultiplayerNextTurn();          // relay co-op: the next player comes in
     heroP = NewMainSprite();
     if (heroP != NULL) {
@@ -1360,6 +1367,8 @@ void LoadLevel(short levelNumber, Boolean includeHero)
 {
     GLenum glErr;
     short roomResID;
+
+    NetDebugNote("LoadLevel %d (from level %d)", levelNumber, gCurrentLevel);
 
     if (SWStickyError() != kNoError)
         MM_FATAL(SWStickyError());

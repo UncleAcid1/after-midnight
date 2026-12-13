@@ -30,9 +30,12 @@ typedef struct Multiplayer {
     long    scoreAtTurnStart;
     Uint32  bannerStart;            ///< "Henry's turn!" fades out from here
     int     input[kMaxPlayers];     ///< co-op on one computer: each player's controls (kSplitInput...)
+    Boolean gone[kMaxPlayers];      ///< left the game (on several computers): no more turns
+    char    notice[160];            ///< "Bob left - 2 players remain", shown for a few seconds
+    Uint32  noticeStart;
 } Multiplayer;
 
-static Multiplayer gMulti = { 1, 0, { "" }, { 0, 1, 2, 3 }, false, { 0 }, 0, 0, { 0 } };
+static Multiplayer gMulti = { 1, 0, { "" }, { 0, 1, 2, 3 }, false, { 0 }, 0, 0, { 0 }, { false }, "", 0 };
 static PlayerSprites gPlayerSprites[kNumCharacters];     ///< by character
 
 /// Spiders holding a player in their web: which player it was, so it looks right when the
@@ -384,8 +387,11 @@ void MultiplayerGameStarted(void)
     int i;
 
     NetGameStarted();       // two computers: the host tells the other which mansion, and the seed
-    for (i = 0; i < kMaxPlayers; i++)
+    for (i = 0; i < kMaxPlayers; i++) {
         gMulti.loot[i] = 0;
+        gMulti.gone[i] = false;
+    }
+    gMulti.notice[0] = 0;
     gMulti.active = 0;
     gActivePlayer = 0;
     gMulti.scoreAtTurnStart = gScore;
@@ -469,13 +475,63 @@ static void CreditLoot(void)
     gMulti.scoreAtTurnStart = gScore;
 }
 
+/// How many players are still in the game.
+int MultiplayerPlayersRemaining(void)
+{
+    int p, n = 0;
+
+    for (p = 0; p < gMulti.numPlayers; p++)
+        if (!gMulti.gone[p])
+            n++;
+    return n;
+}
+
+Boolean MultiplayerPlayerIsGone(int player)
+{
+    return player >= 0 && player < kMaxPlayers && gMulti.gone[player];
+}
+
+/*  A player left a game on several computers (every computer calls this at the same frame, so
+    the games stay alike). Their share of the loot stays. If it was their turn, the next player
+    takes over where the hero last stood safely, as after a death, but no life is lost. */
+void MultiplayerPlayerLeft(int player)
+{
+    SpritePtr heroP = GetHeroSprite();
+    int remain;
+
+    if (player < 0 || player >= gMulti.numPlayers || gMulti.gone[player])
+        return;
+    if (player == gMulti.active)
+        CreditLoot();
+    gMulti.gone[player] = true;
+    remain = MultiplayerPlayersRemaining();
+    snprintf(gMulti.notice, sizeof(gMulti.notice), "%s left - %d player%s remain%s", GetPlayerDisplayName(player),
+             remain, remain == 1 ? "" : "s", remain == 1 ? "s" : "");
+    gMulti.noticeStart = SDL_GetTicks();
+    printf("Multiplayer: %s\n", gMulti.notice);
+    if (player != gMulti.active || remain == 0)
+        return;
+    if (gCurrentGameMode == kReadingSignMode)
+        ApplyMovieEvent(0x2e, true);        // (their sign closes: kMovieSignDismissed)
+    if (heroP != NULL && !HERO(heroP)->isDead && !gRestartLevel) {
+        if (HERO(heroP)->attachedSpriteP != NULL)
+            SWRemoveSpriteFromAnimation(HERO(heroP)->attachedSpriteP, true);
+        SWRemoveSpriteFromAnimation(heroP, true);
+        gKeepLifeOnRestart = true;          // (RestartLevel: no life lost, the next player comes in)
+        gRestartLevel = true;
+    }
+        // (otherwise the hero is dying, or already on the way back for the next player)
+}
+
 /// Jack died: the next player's turn. Called just before the hero reappears.
 void MultiplayerNextTurn(void)
 {
     if (!IsRelayGame())
         return;
     CreditLoot();
-    gMulti.active = (gMulti.active + 1) % gMulti.numPlayers;
+    do      // (not to someone who has left)
+        gMulti.active = (gMulti.active + 1) % gMulti.numPlayers;
+    while (gMulti.gone[gMulti.active] && MultiplayerPlayersRemaining() > 0);
     gActivePlayer = (short)gMulti.active;
     ControllerTurnChanged();        // the last player's buttons aren't held by the next one
     UsePlayerSprites(gMulti.active);
@@ -697,6 +753,15 @@ void MultiplayerDrawPlayArea(SpriteWorldPtr w)
     DrawLabel(turnP, text, 0, (short)(height - (turnIsLarge ? 22 : 14)), (short)(width - 6), (short)(height - 4), 1,
               0xd000);
 
+    if (gMulti.notice[0] != 0 && SDL_GetTicks() - gMulti.noticeStart < 5000) {
+        static SpritePtr noticeP = NULL;
+        static const unsigned char orange[3] = { 0xff, 0xc0, 0x60 };
+        Uint32 shown = SDL_GetTicks() - gMulti.noticeStart;
+        if (noticeP == NULL)
+            noticeP = MakeLabel("Action Man", 15, orange);
+        DrawLabel(noticeP, gMulti.notice, 0, 6, width, 26, 2,
+                  shown < 4000 ? 0xffff : (unsigned long)(0xffff * (5000 - shown) / 1000));
+    }
     elapsed = SDL_GetTicks() - gMulti.bannerStart;
     if (elapsed < 2600) {
         alpha = elapsed < 2000 ? 0xffff : (unsigned long)(0xffff * (2600 - elapsed) / 600);

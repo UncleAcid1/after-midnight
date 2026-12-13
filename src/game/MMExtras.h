@@ -249,6 +249,9 @@ SpritePtr AddKeyBoxButtonToLayer(SpriteLayerPtr layerP, const char *label, short
 void MultiplayerGameStarted(void);
 void MultiplayerGameEnded(void);
 void MultiplayerNextTurn(void);
+int  MultiplayerPlayersRemaining(void);
+Boolean MultiplayerPlayerIsGone(int player);
+void MultiplayerPlayerLeft(int player);     ///< every computer, at the same frame (MMNet.c)
 void MultiplayerNoteWebVictim(SpritePtr spiderP);
 SpritePtr NewWebTrappedHeroForSpider(SpritePtr spiderP);
 void GetLootSplitText(char *text, size_t size);
@@ -521,12 +524,16 @@ void MultiplayerMansionOpened(void);
 void NetSetContinueSave(const char *path);
 const char *NetContinuedSavePath(void);
 const char *NetLastSaveName(void);
+#define kNetEventPlayerLeft 0x70     ///< + player (0-3): they left, taken out at this frame everywhere
 #define kNetEventDebugKill  0x7e     ///< the F6 testing key (MM_DEBUG_CHEATS), sent like a replay event
 Boolean NetGameActive(void);
 Boolean NetIsConnected(void);
 Boolean NetIsFollower(void);
 int  NetLocalPlayer(void);
 Boolean NetPump(void);
+Boolean NetPlayedTogether(void);
+Boolean MapOrPauseMustWait(Boolean pause);   ///< several computers, mid-frame: later (MidnightMansion.c)
+void    NetDebugNote(const char *format, ...);    ///< testing aid: a line in the checksum dump  ///< a game on several computers (also once the others have gone)
 void    NetKeepAlive(void);     ///< often, even in dialogs: "still here" to the others, and sends what's waiting
 Boolean NetHostGame(void);
 Boolean NetJoinGame(void);

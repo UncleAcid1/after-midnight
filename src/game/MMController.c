@@ -563,7 +563,7 @@ static void HandlePadButton(int button, Boolean down)
             else if (action >= 0 && down && !gIsEnteringMapScreen)
                 ExitInGameMapScreen(true);
         } else if (action == kPadActionMap) {
-            if (down && gCurrentGameMode == kPlayingGameMode)
+            if (down && gCurrentGameMode == kPlayingGameMode && !MapOrPauseMustWait(false))
                 SetUpInGameMapScreen();
         } else if (action >= 0) {
             int key = kActionKeyIndex[action];

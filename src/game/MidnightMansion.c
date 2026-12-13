@@ -1339,7 +1339,44 @@ static void DebugTourStep(void)
 /*  One step of gameplay: move and draw everything, check collisions, update score,
     lives and the FPS monitor (which turns on frame skipping or drops glows and shadows
     on slow machines), then handle game over / end of mansion. */
+/*  A game on several computers: the map and pausing wait until the frame being played is over.
+    (Inside a frame, a room change fades and reads keys meanwhile; opening the map there would
+    change this computer's game halfway through the frame.) */
+static Boolean gInAnimationCore = false, gMapWanted = false, gPauseWanted = false;
+
+Boolean MapOrPauseMustWait(Boolean pause)
+{
+    if (!NetGameActive() || !gInAnimationCore)
+        return false;
+    if (pause)
+        gPauseWanted = true;
+    else
+        gMapWanted = true;
+    return true;
+}
+
+static void RunAnimationCoreInFrame(void);
+
 void RunAnimationCore(void)
+{
+    if (gMapWanted || gPauseWanted) {       // (asked for during the last frame)
+        Boolean map = gMapWanted, pause = gPauseWanted;
+        gMapWanted = gPauseWanted = false;
+        if (map && gCurrentGameMode == kPlayingGameMode && !gGameIsPaused) {
+            SetUpInGameMapScreen();
+            return;
+        }
+        if (pause && !gGameIsPaused) {
+            TogglePause();
+            return;
+        }
+    }
+    gInAnimationCore = true;
+    RunAnimationCoreInFrame();
+    gInAnimationCore = false;
+}
+
+static void RunAnimationCoreInFrame(void)
 {
     static long fpsAccum = 1;
     static Boolean skippedFPSValue = false;
@@ -1999,6 +2036,8 @@ static Boolean CanPauseSharedGame(void);
 void TogglePause(void)
 {
     if (!gGameIsPaused && !CanPauseSharedGame())
+        return;
+    if (!gGameIsPaused && MapOrPauseMustWait(true))
         return;
     if (gCurrentGameMode == kReadingSignMode)
         CleanUpAfterSign();

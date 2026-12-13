@@ -29,6 +29,7 @@
  * broadcasts "MMHD-LAN" beacons on UDP port 47475 once a second.
  */
 
+#include <stdarg.h>
 #include "MMGame.h"
 #include "MMProtos.h"
 
@@ -145,6 +146,14 @@ typedef struct NetSession {
     ExtrasSettings savedExtras;
     Boolean extrasSaved;
     Boolean fellBehind;         ///< too many frames waiting to be played: this computer can't keep up
+        // relay co-op, someone leaving: every computer takes them out at the same frame
+    Uint32  framesEnd[kMaxPlayers];     ///< 1 + the last frame number heard from each player
+    Uint32  leftEnd[kMaxPlayers];       ///< no frames from that player (gone) at or after this one
+    Boolean leftEndKnown[kMaxPlayers];
+    Boolean removalSent[kMaxPlayers];   ///< (the player with the turn) "they left" went with a frame
+    Boolean removed[kMaxPlayers];       ///< taken out of the game (MultiplayerPlayerLeft)
+    Boolean hostGone;           ///< guest: the host's computer is gone (it links everyone)
+    Boolean aloneAsked;         ///< "continue alone?" was asked
     Boolean outOfOrder;         ///< a frame came from a player without the turn, or one went missing
     char    refusal[256];       ///< guest: why the host wouldn't take this computer
 } NetSession;
@@ -512,19 +521,31 @@ static void RemoveGuestBeforeStart(int linkIndex)
 }
 
 /// Someone left during the game (they stay in the list, marked gone).
+static Boolean RelayInGame(void)
+{
+    return gNet.inGame && gNet.mode == kNetModeRelay;
+}
+
 static void PlayerLeft(int player)
 {
-    Uint8 p = (Uint8)player;
+    Uint8 msg[5];
     int i;
 
     if (player < 0 || player >= kMaxPlayers || gNet.left[player])
         return;
     gNet.left[player] = true;
-    gNet.peerLeft = true;
-    if (gNet.isHost)
+    if (!RelayInGame())
+        gNet.peerLeft = true;           // (relay co-op goes on without them: NetMustWait)
+    if (gNet.isHost) {
+            // everything they sent has been passed on: the others know where their frames end
+        gNet.leftEnd[player] = gNet.framesEnd[player];
+        gNet.leftEndKnown[player] = true;
+        msg[0] = (Uint8)player;
+        PutU32(msg + 1, gNet.leftEnd[player]);
         for (i = 0; i < gNet.numLinks; i++)
             if (gNet.links[i].player >= 0 && gNet.links[i].player != player)
-                SendTo(&gNet.links[i], kMsgLeft, &p, 1);
+                SendTo(&gNet.links[i], kMsgLeft, msg, 5);
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -607,8 +628,13 @@ static void HandleMessage(NetLink *link, int from, Uint8 type, const Uint8 *payl
                 HandleMessage(link, payload[0], payload[1], payload + 2, length - 2);
             return;
         case kMsgLeft:
-            if (!gNet.isHost && length >= 1)
+            if (!gNet.isHost && length >= 1 && payload[0] < kMaxPlayers) {
+                if (length >= 5) {
+                    gNet.leftEnd[payload[0]] = GetU32(payload + 1);
+                    gNet.leftEndKnown[payload[0]] = true;
+                }
                 PlayerLeft(payload[0]);
+            }
             break;
         case kMsgPhantom:
             if (length >= 32 && from >= 0 && from < kMaxPlayers) {
@@ -672,6 +698,8 @@ static void HandleMessage(NetLink *link, int from, Uint8 type, const Uint8 *payl
             f = &gNet.queue[(gNet.queueHead + gNet.queueCount) % kMaxQueuedFrames];
             f->from = from;
             f->frame = GetU32(payload);
+            if (f->frame + 1 > gNet.framesEnd[from])
+                gNet.framesEnd[from] = f->frame + 1;
             f->keys = (Uint16)(payload[4] | payload[5] << 8);
             f->numEvents = payload[6] > 32 ? 32 : payload[6];
             if (7 + f->numEvents > length)
@@ -708,6 +736,8 @@ static void HandleMessage(NetLink *link, int from, Uint8 type, const Uint8 *payl
                 if (link != NULL && link->player >= 0)
                     PlayerLeft(link->player);
             } else {
+                if (RelayInGame())
+                    gNet.hostGone = true;
                 for (i = 0; i < gNet.numPlayers; i++)       // the host is gone: so is everyone
                     if (i != gNet.localPlayer)
                         PlayerLeft(i);
@@ -786,6 +816,8 @@ Boolean NetPump(void)
                 PlayerLeft(link->player);
             } else {
                 int p;
+                if (RelayInGame())
+                    gNet.hostGone = true;
                 for (p = 0; p < gNet.numPlayers; p++)
                     if (p != gNet.localPlayer)
                         PlayerLeft(p);
@@ -1526,6 +1558,11 @@ void NetGameStarted(void)
     gNet.inGame = true;
     gNet.frame = 0;
     gNet.fellBehind = gNet.outOfOrder = false;
+    gNet.hostGone = gNet.aloneAsked = false;
+    for (p = 0; p < kMaxPlayers; p++) {
+        gNet.framesEnd[p] = gNet.leftEnd[p] = 0;
+        gNet.leftEndKnown[p] = gNet.removalSent[p] = gNet.removed[p] = false;
+    }
     gNet.queueHead = gNet.queueCount = 0;
     gNet.numPending = 0;
     gNet.saveChoice = -1;
@@ -1810,6 +1847,19 @@ static Uint32 HashRect(Uint32 h, const SWRect *r)
 
 static FILE *gDumpFile = NULL;      ///< testing aid: MM_DEBUG_CHECKSUM=all
 
+/// Testing aid (MM_DEBUG_CHECKSUM=all): a line in this frame's part of the dump.
+void NetDebugNote(const char *format, ...)
+{
+    va_list args;
+
+    if (gDumpFile == NULL)
+        return;
+    va_start(args, format);
+    vfprintf(gDumpFile, format, args);
+    va_end(args);
+    fputc('\n', gDumpFile);
+}
+
 /// Testing aid: who took a random number (as an offset from GetRandom, the same on every computer
 /// running the same build: addr2line finds it).
 static void TraceRandom(void *caller)
@@ -1867,8 +1917,9 @@ static Uint32 StateChecksum(void)
                 h = HashFloat(h, s->drawData->vertMoveDelta);
             }
             if (dump != NULL)
-                fprintf(dump, "L%d o%d,%d v%d %d,%d,%d,%d f%ld m%d %.4f,%.4f d%.4f,%.4f\n", i, s->oldFrameRect.left,
-                        s->oldFrameRect.top, (int)s->isVisible, s->destFrameRect.left,
+                fprintf(dump, "L%d o%d,%d v%d a%.3f t%lu %d,%d,%d,%d f%ld m%d %.4f,%.4f d%.4f,%.4f\n", i,
+                        s->oldFrameRect.left, s->oldFrameRect.top, (int)s->isVisible, s->moveTimeAccum,
+                        s->timeOfLastFrameChange, s->destFrameRect.left,
                         s->destFrameRect.top, s->destFrameRect.right, s->destFrameRect.bottom, (long)s->curFrameIndex,
                         (int)s->moveProcHasFired, s->drawData ? s->drawData->horizLoc : 0.0,
                         s->drawData ? s->drawData->vertLoc : 0.0, s->drawData ? s->drawData->horizMoveDelta : 0.0,
@@ -1984,10 +2035,123 @@ void NetRecordEvent(char event, Boolean isDown)
     if (!NetGameActive() || NetIsFollower())
         return;
         // keys travel as the key state; these are the other events a replay records
-    if (e == 0xc || e == 0xd || (e >= 0xe && e <= 0x2e) || e == kNetEventDebugKill) {
+    if (e == 0xc || e == 0xd || (e >= 0xe && e <= 0x2e) || e == kNetEventDebugKill ||
+        (e >= kNetEventPlayerLeft && e < kNetEventPlayerLeft + kMaxPlayers)) {
         if (gNet.numPending < (int)sizeof(gNet.pending))
             gNet.pending[gNet.numPending++] = (Uint8)(e | (isDown ? 0 : 0x80));
     }
+}
+
+/*  The player with the turn has left, and every frame they sent has been played: every computer
+    plays the same empty frame now, which takes them out (the next player takes over, MMMultiplayer.c).
+    Returns true if it did. */
+static Boolean TakeTurnFromLeaver(void)
+{
+    int a = GetActivePlayer();
+    NetFrame *f;
+
+    if (gNet.queueCount > 0 || a < 0 || a >= kMaxPlayers || !gNet.left[a] || !gNet.leftEndKnown[a] ||
+        gNet.removed[a] || gNet.frame < gNet.leftEnd[a])
+        return false;
+    printf("Relay co-op: %s left during their turn; frame %u passes it on\n", NetPlayerName(a), (unsigned)gNet.frame);
+    f = &gNet.queue[(gNet.queueHead + gNet.queueCount) % kMaxQueuedFrames];
+    memset(f, 0, sizeof(*f));
+    f->frame = gNet.frame;
+    f->from = a;
+    f->numEvents = 1;
+    f->events[0] = (Uint8)(kNetEventPlayerLeft + a);
+    gNet.queueCount++;
+    return true;
+}
+
+/// Saves the game here (when someone has left), as a co-op save of everyone who played.
+static Boolean NetSaveAfterLeaving(void)
+{
+    char name[128];
+    time_t now = time(NULL);
+    struct tm *t = localtime(&now);
+
+    snprintf(name, sizeof(name), "Saved when players left %04d-%02d-%02d %02d.%02d", t->tm_year + 1900,
+             t->tm_mon + 1, t->tm_mday, t->tm_hour, t->tm_min);
+    if (!MultiSaveWrite(kMultiSaveCoop, name))
+        return false;
+    snprintf(gLastSaveFilename, sizeof(gLastSaveFilename), "%s", name);
+    return true;
+}
+
+/// Everyone else has gone: this computer plays on by itself (no more frames to send or wait for).
+static void NetContinueAlone(void)
+{
+    int p;
+
+    printf("Relay co-op: continuing alone\n");
+    SendMessage(kMsgBye, NULL, 0);
+    Disconnect();               // (gNet.inGame stays: NetEndSession tidies up when the game ends)
+    gNet.queueCount = 0;
+    gSWSkipDrawing = false;
+    if (gSpriteWorldP != NULL) {
+        SWSetFixedClock(gSpriteWorldP, false);
+        SWSetSpriteWorldMaxFPS(gSpriteWorldP, 60);
+    }
+    for (p = 0; p < gNet.numPlayers; p++)
+        if (p != gNet.localPlayer && !gNet.removed[p]) {
+            gNet.removed[p] = true;
+            MultiplayerPlayerLeft(p);       // (their turn: it comes to this player, no life lost)
+        }
+    ResetKeys();
+}
+
+/// The players of the game on several computers (also once the others have gone).
+Boolean NetPlayedTogether(void)
+{
+    return gNet.inGame && gNet.numPlayers > 1;
+}
+
+/// Everyone else has gone: carry on alone, or save and stop.
+static void OfferToContinueAlone(const char *why)
+{
+    static const char *choices[] = { "Continue alone", "Save and quit" };
+    char title[200];
+    int choice;
+
+    gNet.aloneAsked = true;
+    snprintf(title, sizeof(title), "%s", why);
+    choice = DoSimpleChoiceDialog(title, choices, 2, 0);
+    if (choice == 0) {
+        NetContinueAlone();
+        return;
+    }
+    NetSaveAfterLeaving();
+    gEndGame = true;
+}
+
+/// The host's computer is gone. It links everyone, so with others still here the game ends
+/// (offering to save it); alone, this player can carry on.
+static void HostGoneDuringGame(void)
+{
+    char message[300];
+    int p, others = 0;
+
+    if (gNet.aloneAsked)
+        return;
+    for (p = 0; p < gNet.numPlayers; p++)
+        if (p != gNet.localPlayer && p != 0 && !gNet.removed[p])
+            others++;
+    if (others == 0) {
+        snprintf(message, sizeof(message), "%s (the host) left the game.", NetPlayerName(0));
+        OfferToContinueAlone(message);
+        return;
+    }
+    gNet.aloneAsked = true;
+    if (NetSaveAfterLeaving())
+        snprintf(message, sizeof(message), "%s (the host) left the game. The host's computer links everyone "
+                 "together, so the game can't go on. It has been saved on this computer: to carry on, one of "
+                 "you hosts and continues it.", NetPlayerName(0));
+    else
+        snprintf(message, sizeof(message), "%s (the host) left the game. The host's computer links everyone "
+                 "together, so the game can't go on.", NetPlayerName(0));
+    MMDoCustomDialog(gSpriteWorldP, message, 3);
+    gEndGame = true;
 }
 
 /// True while a watching computer hasn't received the next frame yet: play waits.
@@ -1996,19 +2160,23 @@ Boolean NetMustWait(void)
     if (!NetGameActive())
         return false;
     NetPump();
-    if (!NetIsFollower()) {
-        gNet.waitStart = 0;
-        if (gNet.peerLeft) {
-            NetPeerLeftDuringGame();
-            return true;
-        }
-        return false;
-    }
-        // the frames already here are still played (to the end of the game, say)
-    if (gNet.queueCount == 0 && gNet.peerLeft) {
+    if (gNet.fellBehind || gNet.outOfOrder) {
         NetPeerLeftDuringGame();
         return true;
     }
+    if (gNet.hostGone && (gNet.queueCount == 0 || !NetIsFollower())) {
+        HostGoneDuringGame();       // (after the frames already here)
+        return true;
+    }
+    if (!gNet.aloneAsked && MultiplayerPlayersRemaining() == 1 && gNet.numPlayers > 1) {
+        OfferToContinueAlone("Everyone else has left the game.");
+        return !NetGameActive() ? false : true;
+    }
+    if (!NetIsFollower()) {
+        gNet.waitStart = 0;
+        return false;
+    }
+    TakeTurnFromLeaver();
         // frames have piled up (the driver's computer runs a little faster, or this one
         // stalled): play them faster, drawing only some. A PS3 can't show more than its
         // TV's 59.94 pictures a second, so only skipping pictures lets it catch up.
@@ -2025,7 +2193,14 @@ Boolean NetMustWait(void)
 /// A special event of the frame being started (from the player with the turn), on every computer.
 static void ApplyFrameEvent(Uint8 event)
 {
-    if ((event & 0x7f) == kNetEventDebugKill) {
+    int left = (event & 0x7f) - kNetEventPlayerLeft;
+
+    if (left >= 0 && left < kMaxPlayers) {
+        if (!gNet.removed[left]) {
+            gNet.removed[left] = true;
+            MultiplayerPlayerLeft(left);
+        }
+    } else if ((event & 0x7f) == kNetEventDebugKill) {
         if (GetHeroSprite() != NULL && !HERO(GetHeroSprite())->isDead)
             KillHero(GetHeroSprite());
     } else
@@ -2037,7 +2212,8 @@ static void ApplyFrameEvent(Uint8 event)
 static Boolean IsDeferredEvent(Uint8 event)
 {
     event &= 0x7f;
-    return event == kNetEventDebugKill || (event >= 0xe && event <= 0x2c);
+    return event == kNetEventDebugKill || (event >= 0xe && event <= 0x2c) ||
+           (event >= kNetEventPlayerLeft && event < kNetEventPlayerLeft + kMaxPlayers);
 }
 
 /// The computers' games differ: say so and end it, rather than play on in different games.
@@ -2066,6 +2242,14 @@ void NetFrameBegin(void)
         return;
     check = StateChecksum();
     if (!NetIsFollower()) {
+        int p;
+            // players who have left: out of the game at this frame, on every computer
+        for (p = 0; p < gNet.numPlayers; p++)
+            if (gNet.left[p] && !gNet.removed[p] && !gNet.removalSent[p] && p != gNet.localPlayer &&
+                gNet.numPending < (int)sizeof(gNet.pending)) {
+                gNet.pending[gNet.numPending++] = (Uint8)(kNetEventPlayerLeft + p);
+                gNet.removalSent[p] = true;
+            }
         PutU32(payload, gNet.frame);
         payload[4] = (Uint8)(KeysMask() & 0xff);
         payload[5] = (Uint8)(KeysMask() >> 8);
@@ -2082,7 +2266,7 @@ void NetFrameBegin(void)
         SWFixedClockTick(gSpriteWorldP);
     } else {
             // normally there: play only goes on once it has arrived (NetMustWait)
-        while (gNet.queueCount == 0 && NetPump()) {
+        while (gNet.queueCount == 0 && !TakeTurnFromLeaver() && NetPump() && !gNet.hostGone) {
             SDL_PumpEvents();
             SDL_Delay(1);
         }
@@ -2176,7 +2360,7 @@ Boolean NetWaitForSaveChoice(void)
 {
     Boolean save;
 
-    while (gNet.saveChoice < 0 && NetPump()) {
+    while (gNet.saveChoice < 0 && NetPump() && !gNet.left[GetActivePlayer()] && !gNet.hostGone) {
         SDL_PumpEvents();
         SDL_Delay(5);
     }
@@ -2230,6 +2414,8 @@ void NetAskToLeave(void)
 
 Boolean NetPump(void) { return false; }
 void NetKeepAlive(void) {}
+Boolean NetPlayedTogether(void) { return false; }
+void NetDebugNote(const char *format, ...) { (void)format; }
 void NetRedrawWhileWaiting(void) {}
 Boolean NetIsWaitingLong(void) { return false; }
 Boolean NetHostGame(void)

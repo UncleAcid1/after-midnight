@@ -213,6 +213,7 @@ extern Boolean gPheliosDistribution, gPlayTutorialMansion, gPlayingGame, gPlayin
 extern short gPrevWindowHeight, gPrevWindowWidth;
 extern Boolean gQuitGame;
 extern SWRGBColor gRGBBlackColor, gRGBWhiteColor, gWindowColor;
+extern Boolean gKeepLifeOnRestart;     ///< the next RestartLevel costs no life (a player left)
 extern Boolean gReadingSignWasDismissed, gRecordMovies, gRemovedGlowsAndShadows, gRestartLevel;
 extern Boolean gRoomIsDark, gRoomWasDark;
 extern SWRect gRoomMoveBoundsRect;

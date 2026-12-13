@@ -79,6 +79,7 @@ void SetUpInGameMapScreen(void)
     SWError err;
 
     gRandomBeforeMap = SWGetRandomState();
+    NetDebugNote("map opens");
 
     InitMapCache();
     gUseOptimizedCaching = true;
@@ -869,6 +870,7 @@ void ExitInGameMapScreen(Boolean returnToGame)
     gCurrentLevel = gSavedLevelNumber;
     if (NetGameActive())
         SWSetRandomState(gRandomBeforeMap);
+    NetDebugNote("map closes");
     gSpriteWorldP->backgroundTileSpriteP = saveTileBackgroundP;
     saveTileBackgroundP = NULL;
     ResetKeys();
