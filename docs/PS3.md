@@ -171,7 +171,7 @@ Deleting the game from the XMB deletes its saves too.
 - **Network**: `src/ps3/PS3Net.c` fills in what PSL1GHT's network library lacks (select,
   fcntl, getaddrinfo, getifaddrs); the network starts with the first socket. The build uses
   `-ffp-contract=off` (the desktop builds too), sine and cosine are the game's own
-  (`SWSinDegrees` in `src/swx/SpriteWorldUtils.c`), and so is `GetRandom`'s generator, so a
+  (`SWPortableSin`, `SWPortableCos`, `SWPortableATan` in `src/swx/SpriteWorldUtils.c`), and so is `GetRandom`'s generator, so a
   PS3 computes relay co-op's frames as a PC does. Every 60 frames the driver sends a checksum
   of the game state with the keys (`GameStateChecksum` in `MMNet.c`).
 - **Memory**: the PS3 has 214 MB for the game. Sprite frames and textures no longer keep a

@@ -335,7 +335,7 @@ static void AddCloudRows(short firstRow, short lastRow, short rowSpacing, short 
             cloudP->miscFloat = 0.55f;
             if (!title)
                 SWSetSpriteScaledFactor(cloudP, 1.0f, 1.0f);
-            h = (long)((float)(title ? GetRandom(80, 160) : GetRandom(-20, 80)) + SWGetSpriteWidth(cloudP) + (float)h);
+            h = (long)((float)(title ? GetCosmeticRandom(80, 160) : GetCosmeticRandom(-20, 80)) + SWGetSpriteWidth(cloudP) + (float)h);
             if (++index > 6)
                 index = 0;
         }
@@ -496,8 +496,8 @@ void SetUpTitleScreenMM1(void)
         ScrollAllSpriteLayers(gSpriteWorldP, 0, 980.0f);
         MMPlaySound(0x4b, 0, 1);
     }
-    gNumFlashes = (short)GetRandom(1, 3);
-    gNextLightningFlash = GetRandom(30, 120);
+    gNumFlashes = (short)GetCosmeticRandom(1, 3);
+    gNextLightningFlash = GetCosmeticRandom(30, 120);
     gIsFirstFlash = true;
     gFadeOutTitleButtons = false;
     gFirstTimeShowingTitleScreen = false;
@@ -812,15 +812,15 @@ void TitleScreenLightning(void)
             SWSetCurrentFrameIndex(cloudP, 1);
             SWSetSpriteFrameTime(cloudP, 0xa6);
         }
-        if (FindSound(0x3a) == -1 && gIsFirstFlash && GetRandom(1, 2) == 1)
+        if (FindSound(0x3a) == -1 && gIsFirstFlash && GetCosmeticRandom(1, 2) == 1)
             MMPlaySound(0x3a, 0, 1);
         if (gNumFlashes-- < 1) {
-            gNextLightningFlash = GetRandom(24, 240);
-            gNumFlashes = (short)GetRandom(2, 4);
+            gNextLightningFlash = GetCosmeticRandom(24, 240);
+            gNumFlashes = (short)GetCosmeticRandom(2, 4);
             gIsFirstFlash = true;
         }
         else {
-            gNextLightningFlash = GetRandom(7, 10);
+            gNextLightningFlash = GetCosmeticRandom(7, 10);
             gIsFirstFlash = false;
         }
     }

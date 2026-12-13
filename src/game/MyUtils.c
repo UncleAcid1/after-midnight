@@ -415,19 +415,20 @@ double GetYFromAngleAndVelocity(double angle, double velocity)
 }
 
 
+/// (worked out the same on every computer: SWPortableSin)
 double MyCos(double angle)
 {
-    return SWCosDegrees(360.0 - angle);     // the same on every system (relay co-op)
+    return SWPortableCos(360.0 - angle);
 }
 
 double MySin(double angle)
 {
-    return SWSinDegrees(360.0 - angle);
+    return SWPortableSin(360.0 - angle);
 }
 
 double MyATan(double n)
 {
-    return atan(n) * -57.29577950560105 + 360.0;
+    return SWPortableATan(n) * -57.29577950560105 + 360.0;
 }
 
 void AddBooleanToByte(Boolean value, unsigned char *byte, unsigned char bit)

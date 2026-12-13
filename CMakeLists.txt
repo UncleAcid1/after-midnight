@@ -12,10 +12,18 @@ endif()
 find_package(SDL2 REQUIRED)
 find_package(OpenGL REQUIRED)
 
-# No fused multiply-adds anywhere (Apple Silicon's compiler fuses by default): relay co-op
-# computes the same frames on a Mac, a PC and a PS3, and they must get the same numbers
+# Relay co-op plays the same game on several computers at once, so the arithmetic must come out
+# bit for bit the same on each (an Apple-silicon Mac and an x86 PC, say): no fused multiply-adds,
+# no fast-math shortcuts, SSE rather than x87 on 32-bit x86, and a signed char everywhere (as on
+# x86, Apple silicon and the PS3's build; Linux on ARM would otherwise make it unsigned).
 if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
-  add_compile_options(-ffp-contract=off)
+  add_compile_options(-ffp-contract=off -fno-fast-math -fsigned-char)
+  if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(i.86|x86)$" OR
+     (CMAKE_SIZEOF_VOID_P EQUAL 4 AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64)$"))
+    add_compile_options(-msse2 -mfpmath=sse)
+  endif()
+elseif(MSVC)
+  add_compile_options(/fp:precise)
 endif()
 
 # SpriteWorld X fork (rendering/sprite engine)

@@ -52,7 +52,9 @@
 
 #define kNetPort        47474
 #define kBeaconPort     47475
-#define kNetVersion     5           ///< 5: Arcade Split Screen, numbers in a fixed byte order
+#define kNetVersion     6           ///< 6: a fixed game clock, portable random numbers and math, a
+                                    ///< checksum every frame (5: Arcade Split Screen, a fixed byte order)
+#define kVersionMark    'V'         ///< after the roster: then kNetVersion (older hosts send neither)
 #define kBeaconMagic    "MMHD-LAN 4"
 #define kMaxFoundGames  16
 #define kMaxQueuedFrames 4096
@@ -71,11 +73,10 @@ typedef struct NetFrame {
     Uint16  keys;
     Uint8   numEvents;
     Uint8   events[32];
-    Boolean hasCheck;       ///< the driver's game-state checksum came with it (every 60 frames)
-    Uint32  check;
+    Boolean hasCheck;           ///< the driver's game-state checksum came with it (every frame)
+    Uint32  check;              ///< the driver's game state as this frame began (StateChecksum)
 } NetFrame;
 
-#define kCheckEvery     60      ///< frames between the relay co-op checksums
 #define kCheckMark      'C'     ///< after a frame's events: then the checksum (older versions ignore it)
 
 /// A connection to another computer: on the host, one per guest; on a guest, the host.
@@ -125,6 +126,8 @@ typedef struct NetSession {
     Uint8   startPayload[65536];    ///< (with a saved game in it when continuing one)
     int     startLen;
     Uint32  waitStart;          ///< when the watcher started waiting for a frame (0: not waiting)
+    Uint32  mismatches;         ///< frames whose state differed from the driver's
+    Uint32  firstMismatch;      ///< (frame + 1) of the first, 0: none
     Uint32  lastRedraw;
         // outgoing events for the next frame
     Uint8   pending[32];
@@ -422,6 +425,8 @@ static void SendRoster(void)
             memcpy(payload + n, gNet.names[p], (size_t)len);
             n += len;
         }
+        payload[n++] = kVersionMark;
+        payload[n++] = kNetVersion;
         SendTo(link, kMsgRoster, payload, (Uint16)n);
     }
 }
@@ -484,12 +489,21 @@ static void HandleMessage(NetLink *link, int from, Uint8 type, const Uint8 *payl
     NetFrame *f;
     int i, n, p;
 
+        // the host hears nothing but hello (or goodbye) from a guest it hasn't let in
+    if (gNet.isHost && link != NULL && link->player < 0 && type != kMsgHello && type != kMsgBye)
+        return;
     switch (type) {
         case kMsgHello:         // guest to host: who they are
             if (!gNet.isHost || link == NULL || link->player >= 0)
                 break;
-            if (length < 17 || payload[0] < kNetVersion || gNet.inGame || gNet.numPlayers >= kMaxPlayers) {
-                SendTo(link, kMsgBye, NULL, 0);     // an older version, or full: no
+            if (length >= 1 && payload[0] != kNetVersion) {
+                    // relay co-op computes the same game on every computer: only the same version can
+                static const char why[] = "That game is from another version of After Midnight. Everyone "
+                                          "playing together needs the same version.";
+                SendTo(link, kMsgRefused, why, (Uint16)(sizeof(why) - 1));
+            }
+            if (length < 17 || payload[0] != kNetVersion || gNet.inGame || gNet.numPlayers >= kMaxPlayers) {
+                SendTo(link, kMsgBye, NULL, 0);     // another version, or full: no
                 CloseSocket(&link->sock);
                 break;
             }
@@ -516,7 +530,7 @@ static void HandleMessage(NetLink *link, int from, Uint8 type, const Uint8 *payl
             SendRoster();
             break;
         case kMsgRoster:        // host to guests: who's playing, and which one you are
-            if (gNet.isHost || length < 2)
+            if (gNet.isHost || length < 2 || payload[0] < 2 || payload[1] >= payload[0] || payload[1] >= kMaxPlayers)
                 break;
             gNet.numPlayers = payload[0] > kMaxPlayers ? kMaxPlayers : payload[0];
             gNet.localPlayer = payload[1];
@@ -531,10 +545,19 @@ static void HandleMessage(NetLink *link, int from, Uint8 type, const Uint8 *payl
                 snprintf(gNet.names[p], sizeof(gNet.names[p]), "%.*s", len > 63 ? 63 : len, (const char *)payload + n);
                 n += len;
             }
+            for (; p < kMaxPlayers; p++)            // (a short roster: no one there)
+                gNet.names[p][0] = gNet.ids[p][0] = 0;
+            if (n + 2 > length || payload[n] != kVersionMark || payload[n + 1] != kNetVersion) {
+                    // an older host (it lets newer guests in): their games wouldn't stay the same
+                snprintf(gNet.refusal, sizeof(gNet.refusal), "That game is from another version of After "
+                         "Midnight. Everyone playing together needs the same version.");
+                gNet.peerLeft = true;
+                break;
+            }
             gNet.rosterReceived = true;
             break;
         case kMsgFrom:          // host to guests: another guest's message
-            if (!gNet.isHost && length >= 2 && payload[1] != kMsgFrom)
+            if (!gNet.isHost && length >= 2 && payload[0] < kMaxPlayers && payload[1] != kMsgFrom)
                 HandleMessage(link, payload[0], payload[1], payload + 2, length - 2);
             return;
         case kMsgLeft:
@@ -602,8 +625,7 @@ static void HandleMessage(NetLink *link, int from, Uint8 type, const Uint8 *payl
                 f->numEvents = (Uint8)(length - 7);
             memcpy(f->events, payload + 7, f->numEvents);
             f->hasCheck = length >= 7 + f->numEvents + 5 && payload[7 + f->numEvents] == kCheckMark;
-            if (f->hasCheck)
-                f->check = GetU32(payload + 8 + f->numEvents);
+            f->check = f->hasCheck ? GetU32(payload + 8 + f->numEvents) : 0;
             gNet.queueCount++;
             break;
         case kMsgSave:
@@ -883,6 +905,13 @@ static void HostMessage(char *text, size_t size, void *unused)
                  : gNet.numPlayers < kMaxPlayers ? "Press Okay to start, or wait for more (up to 4)." : "Press Okay to start.");
 }
 
+/// Testing aid (MM_DEBUG_NET_START=<n>): the host starts by itself once n are in (0: it doesn't).
+static int DebugStartPlayers(void)
+{
+    const char *n = getenv("MM_DEBUG_NET_START");
+    return n != NULL && atoi(n) >= 2 ? atoi(n) : 0;
+}
+
 static Boolean HostCanStart(void *unused)
 {
     (void)unused;
@@ -903,9 +932,7 @@ static int LanHostPoll(void *unused)
         AddLink(sock, NULL, 0);
     }
     NetPump();
-    if (getenv("MM_DEBUG_NET_START") != NULL && gNet.numPlayers >= atoi(getenv("MM_DEBUG_NET_START")))
-        return 1;       // testing aid: starts once this many are in
-    return 0;
+    return DebugStartPlayers() > 0 && gNet.numPlayers >= DebugStartPlayers() ? 1 : 0;
 }
 
 /// After the waiting room: the game is on (true), or the host gave up (false).
@@ -1102,6 +1129,8 @@ static int OnlineGatherPoll(void *unused)
             AddLink(sock, leftover, len);
     }
     NetPump();
+    if (DebugStartPlayers() > 0 && gNet.numPlayers >= DebugStartPlayers())
+        return 1;
     return OnlineFailed() ? -1 : 0;
 }
 
@@ -1589,6 +1618,9 @@ void NetSeedRandom(void)
     SelectStream(0);
     PutSeed((long)(gNet.seed & 0x7fffffff));
     SWSeedRandom(gNet.seed);        // GetRandom's numbers too
+        // and the sprites' clock: from here it moves only with the frames every computer plays
+    SWSetFixedClock(gSpriteWorldP, false);
+    SWSetFixedClock(gSpriteWorldP, true);
 }
 
 /// The join failed because this computer doesn't have the host's mansion: its name, else NULL.
@@ -1632,11 +1664,135 @@ void NetEndSession(void)
         }
         gNet.inGame = false;
     }
+    if (gSpriteWorldP != NULL)
+        SWSetFixedClock(gSpriteWorldP, false);
     gNet.active = false;
 }
 
 // ---------------------------------------------------------------------------
 // Playing
+
+static Uint32 HashBytes(Uint32 h, const void *data, size_t n)
+{
+    const Uint8 *p = (const Uint8 *)data;
+    while (n-- > 0)
+        h = (h ^ *p++) * 16777619u;
+    return h;
+}
+
+/*  Values are hashed least significant byte first whatever the computer (a PS3 stores them the
+    other way round from a PC or Mac), so computers in step always agree. */
+static Uint32 HashU64(Uint32 h, Uint64 v)
+{
+    int i;
+    for (i = 0; i < 8; i++, v >>= 8)
+        h = (h ^ (Uint8)v) * 16777619u;
+    return h;
+}
+
+static Uint32 HashInt(Uint32 h, long v)
+{
+    return HashU64(h, (Uint64)(Sint64)v);
+}
+
+static Uint32 HashFloat(Uint32 h, double v)
+{
+    Uint64 bits;
+    memcpy(&bits, &v, sizeof(bits));
+    return HashU64(h, bits);
+}
+
+static Uint32 HashRect(Uint32 h, const SWRect *r)
+{
+    h = HashInt(h, r->left);
+    h = HashInt(h, r->top);
+    h = HashInt(h, r->right);
+    return HashInt(h, r->bottom);
+}
+
+/// The game's state as far as play goes: where everything is, the score and lives, the random
+/// numbers. Every computer computes it at the start of every frame; the watchers compare theirs
+/// with the driver's.
+static Uint32 StateChecksum(void)
+{
+    SpriteLayerPtr layers[] = {
+        gHeroSpriteLayerP, gHeroOnPlatformSpriteLayerP, gEnemySpriteLayerP, gLadybugSpriteLayerP, gBirdSpriteLayerP,
+        gMedusaSpriteLayerP, gEyeballSpriteLayerP, gSnakeSpriteLayerP, gGhostSpriteLayerP, gBigSpiderSpriteLayerP,
+        gObjectSpriteLayerP, gVertMovingPlatformSpriteLayerP, gHorizMovingPlatformSpriteLayerP,
+        gFallingPlatformSpriteLayerP, gZapperBeamSpriteLayerP, gFlameSpriteLayerP
+    };
+    Uint32 h = 2166136261u;
+    long seed = 0;
+    int i;
+    SpritePtr s;
+
+    Uint64 random = SWGetRandomState();
+    TileMapStructPtr map;
+    int row, col;
+
+    for (i = 0; i < (int)SDL_arraysize(layers); i++) {
+        if (layers[i] == NULL)
+            continue;
+        for (s = layers[i]->headSpriteP; s != NULL; s = s->nextSpriteP) {
+            h = HashRect(h, &s->destFrameRect);
+            h = HashInt(h, s->curFrameIndex);
+            h = HashInt(h, s->moveProcHasFired);
+            if (s->drawData != NULL) {
+                h = HashFloat(h, s->drawData->horizLoc);
+                h = HashFloat(h, s->drawData->vertLoc);
+                h = HashFloat(h, s->drawData->horizMoveDelta);
+                h = HashFloat(h, s->drawData->vertMoveDelta);
+            }
+        }
+        h = HashInt(h, i);
+    }
+        // the room's tiles (which change in play: bricks broken, switches thrown)
+    for (i = 0; gSpriteWorldP != NULL && gSpriteWorldP->tileLayerArray != NULL && i < kNumTileLayers; i++) {
+        map = gSpriteWorldP->tileLayerArray[i];
+        if (map == NULL || map->tileMap == NULL)
+            continue;
+        for (row = 0; row < map->numRows; row++)
+            if (map->tileMap[row] != NULL)
+                for (col = 0; col < map->numCols; col++)
+                    h = HashInt(h, map->tileMap[row][col]);
+    }
+    GetSeed(&seed);
+    h = HashInt(h, seed);
+    h = HashU64(h, random);
+    h = HashInt(h, gNumFrames);
+    h = HashInt(h, gScore);
+    h = HashInt(h, gNumLivesLeft);
+    h = HashInt(h, gNumItemsBeingCarried);
+    h = HashInt(h, gCurrentLevel);
+    h = HashInt(h, GetHeroSprite() != NULL ? HERO(GetHeroSprite())->isDead : -1);
+    h = HashInt(h, GetActivePlayer());
+    if (getenv("MM_DEBUG_CHECKSUM") != NULL && gNet.frame % 60 == 0) {    // testing aid: what's compared
+        SpritePtr heroP = GetHeroSprite();
+        printf("checksum frame %u: %08x score %ld lives %d items %d level %d seed %ld random %08x%08x "
+               "hero %.3f,%.3f\n", (unsigned)gNet.frame, (unsigned)h, (long)gScore, gNumLivesLeft,
+               gNumItemsBeingCarried, gCurrentLevel, seed, (unsigned)(random >> 32), (unsigned)random,
+               heroP ? SWGetSpriteHorizLoc(heroP) : -1.0f, heroP ? SWGetSpriteVertLoc(heroP) : -1.0f);
+    }
+    return h;
+}
+
+/// Testing aid: MM_DEBUG_NET_LOG=<file> writes each frame's state checksum (to compare computers).
+static void LogFrame(Uint32 frame, Uint32 check, Uint16 keys)
+{
+    static FILE *log = NULL;
+    static Boolean tried = false;
+
+    if (!tried) {
+        const char *path = getenv("MM_DEBUG_NET_LOG");
+        tried = true;
+        if (path != NULL && path[0])
+            log = fopen(path, "w");
+    }
+    if (log != NULL) {
+        fprintf(log, "%u %08x %04x p%d\n", (unsigned)frame, (unsigned)check, (unsigned)keys, GetActivePlayer());
+        fflush(log);
+    }
+}
 
 static Uint16 KeysMask(void)
 {
@@ -1695,52 +1851,6 @@ Boolean NetMustWait(void)
     return true;
 }
 
-static Uint32 Mix(Uint32 h, Uint32 v)
-{
-    int i;
-    for (i = 0; i < 4; i++, v >>= 8)
-        h = (h ^ (v & 0xff)) * 16777619u;
-    return h;
-}
-
-/// What relay co-op's computers must agree on: the hero, the score and lives, the room, and
-/// the game's random numbers (CustomRandom: any difference in what happened shows up there).
-/// Not GetRandom's: effects draw from it as they are drawn, and the computers draw different
-/// numbers of pictures (a watcher catching up skips some).
-static Uint32 GameStateChecksum(void)
-{
-    SpritePtr heroP = GetHeroSprite();
-    Uint32 h = 2166136261u;
-    long seed;
-    float f;
-    Uint32 bits;
-
-    if (getenv("MM_DEBUG_CHECKSUM") != NULL) {      // testing aid: what goes into the checksum
-        long s0;
-        GetSeed(&s0);
-        printf("checksum frame %u: score %ld lives %d items %d level %d seed %ld rand %08x hero %.3f,%.3f\n",
-               (unsigned)gNet.frame, (long)gScore, gNumLivesLeft, gNumItemsBeingCarried, gCurrentLevel, s0,
-               SWRandomState(), heroP ? SWGetSpriteHorizLoc(heroP) : -1.0f, heroP ? SWGetSpriteVertLoc(heroP) : -1.0f);
-    }
-    h = Mix(h, gNet.frame);
-    h = Mix(h, (Uint32)gScore);
-    h = Mix(h, (Uint32)gNumLivesLeft);
-    h = Mix(h, (Uint32)gNumItemsBeingCarried);
-    h = Mix(h, (Uint32)gCurrentLevel);
-    GetSeed(&seed);
-    h = Mix(h, (Uint32)seed);
-    if (heroP != NULL) {
-        f = SWGetSpriteHorizLoc(heroP);
-        memcpy(&bits, &f, 4);
-        h = Mix(h, bits);
-        f = SWGetSpriteVertLoc(heroP);
-        memcpy(&bits, &f, 4);
-        h = Mix(h, bits);
-        h = Mix(h, (Uint32)HERO(heroP)->isDead);
-    }
-    return h;
-}
-
 /// The computers' games differ: say so and end it, rather than play on in different games.
 static void NetDesync(Uint32 frame, Uint32 here, Uint32 driver)
 {
@@ -1760,24 +1870,24 @@ void NetFrameBegin(void)
 {
     Uint8 payload[7 + 32 + 5];
     NetFrame *f;
+    Uint32 check;
     int i;
 
     if (!NetGameActive())
         return;
+    check = StateChecksum();
     if (!NetIsFollower()) {
         PutU32(payload, gNet.frame);
         payload[4] = (Uint8)(KeysMask() & 0xff);
         payload[5] = (Uint8)(KeysMask() >> 8);
         payload[6] = (Uint8)gNet.numPending;
         memcpy(payload + 7, gNet.pending, (size_t)gNet.numPending);
-        if (gNet.frame % kCheckEvery == 0) {
-            payload[7 + gNet.numPending] = kCheckMark;
-            PutU32(payload + 8 + gNet.numPending, GameStateChecksum());
-            SendMessage(kMsgFrame, payload, (Uint16)(7 + gNet.numPending + 5));
-        } else {
-            SendMessage(kMsgFrame, payload, (Uint16)(7 + gNet.numPending));
-        }
+        payload[7 + gNet.numPending] = kCheckMark;
+        PutU32(payload + 8 + gNet.numPending, check);
+        SendMessage(kMsgFrame, payload, (Uint16)(7 + gNet.numPending + 5));
+        LogFrame(gNet.frame, check, KeysMask());
         gNet.numPending = 0;
+        SWFixedClockTick(gSpriteWorldP);
     } else {
             // normally there: play only goes on once it has arrived (NetMustWait)
         while (gNet.queueCount == 0 && NetPump()) {
@@ -1797,12 +1907,13 @@ void NetFrameBegin(void)
                 gSWSkipDrawing = gNet.queueCount > 3 && skipped < (gNet.queueCount > 12 ? 4 : 1);
                 skipped = gSWSkipDrawing ? skipped + 1 : 0;
             }
-            if (f->hasCheck) {
-                Uint32 here = GameStateChecksum();
-                if (here != f->check) {
-                    NetDesync(f->frame, here, f->check);
-                    break;
-                }
+            LogFrame(gNet.frame, check, f->keys);
+            if (f->hasCheck && f->check != check) {
+                gNet.mismatches++;
+                if (gNet.firstMismatch == 0)
+                    gNet.firstMismatch = gNet.frame + 1;
+                NetDesync(f->frame, check, f->check);
+                break;
             }
             for (i = kKeyUp; i <= kKeyAction; i++)
                 gKeys[i] = (f->keys >> i) & 1;
@@ -1813,6 +1924,7 @@ void NetFrameBegin(void)
                 } else
                     ApplyMovieEvent(f->events[i] & 0x7f, (f->events[i] & 0x80) == 0);
             }
+            SWFixedClockTick(gSpriteWorldP);
             break;
         }
     }

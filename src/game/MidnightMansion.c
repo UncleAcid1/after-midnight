@@ -324,6 +324,11 @@ void CreateAndAddSpriteLayers(void)
         &gOptionsDialogPane3LayerP, &gOptionsDialogPane4LayerP,
         &gTextSpriteLayerP, &gCustomCursorSpriteLayerP, &gFadeToBlackSpriteLayerP
     };
+    SpriteLayerPtr *realTimeLayers[] = {
+        &gTopSpriteLayerP, &gFPSDisplaySpriteLayerP, &gPausedSpriteLayerP, &gCustomDialogSpriteLayerP,
+        &gOptionsDialogPane1LayerP, &gOptionsDialogPane2LayerP, &gOptionsDialogPane3LayerP,
+        &gOptionsDialogPane4LayerP, &gTextSpriteLayerP, &gCustomCursorSpriteLayerP, &gFadeToBlackSpriteLayerP
+    };
     size_t i;
 
     for (i = 0; i < sizeof(creationOrder) / sizeof(creationOrder[0]); i++)
@@ -331,6 +336,11 @@ void CreateAndAddSpriteLayers(void)
     for (i = 0; i < sizeof(drawingOrder) / sizeof(drawingOrder[0]); i++)
         SWAddSpriteLayer(gSpriteWorldP, *drawingOrder[i]);
     // gHiddenTriggerItemsSpriteLayerP is created but never drawn, as in the original.
+
+        // what isn't play: in a game shared by several computers these keep moving while play
+        // waits for the next frame (SWSetFixedClock)
+    for (i = 0; i < sizeof(realTimeLayers) / sizeof(realTimeLayers[0]); i++)
+        SWSetSpriteLayerRealTime(*realTimeLayers[i], true);
 }
 
 /// Creates the 640x480 game world in a window (or full screen, per preferences).
@@ -433,9 +443,9 @@ void SetUpTileColorVariations(void)
                                    (unsigned short)(int)(tileColorVars[tint][1] * (float)gray),
                                    (unsigned short)(int)(tileColorVars[tint][2] * (float)gray), 0xffff);
         }
-        b = GetRandomFloat(0.93f, 1.0f);
-        g = GetRandomFloat(0.93f, 1.0f);
-        r = GetRandomFloat(0.93f, 1.0f);
+        b = GetCosmeticRandomFloat(0.93f, 1.0f);
+        g = GetCosmeticRandomFloat(0.93f, 1.0f);
+        r = GetCosmeticRandomFloat(0.93f, 1.0f);
         SWSetTileColorForRange(gSpriteWorldP, base + 0x666, base + 0x673,
                                (unsigned short)(int)((float)level * r), (unsigned short)(int)((float)level * g),
                                (unsigned short)(int)((float)level * b), 0xffff);
@@ -689,7 +699,8 @@ void RunMainLoop(void)
         }
         GiveOSTime();
         ProcessSDLEvents();
-        if (!gMMIsActive)
+            // (in the background a shared game goes on: the others are still playing)
+        if (!gMMIsActive && !NetIsConnected())
             continue;
         if (gGameIsPaused) {
             HandlePausedScreenCallback();
@@ -977,6 +988,63 @@ void StartTutorialMansion(void)
     }
 }
 
+/// Testing aid: MM_DEBUG_PROFILE=<name> plays as that profile (made if it doesn't exist).
+static void DebugUseProfile(void)
+{
+    const char *profile = getenv("MM_DEBUG_PROFILE");
+    unsigned char name[256];
+    size_t len;
+
+    if (profile == NULL || profile[0] == 0)
+        return;
+    len = strlen(profile) > 63 ? 63 : strlen(profile);
+    name[0] = (unsigned char)len;
+    memcpy(name + 1, profile, len);
+    if (LoadProfileFromDisk(name) != 0)
+        CreateNewProfile(name);
+}
+
+/// Testing aid (MM_DEBUG_NET): a guest, in: plays the host's game (a new one, or a saved one).
+static void DebugStartJoinedGame(void)
+{
+    if (NetContinuedSavePath() != NULL && NetMode() == kNetModeArcade)
+        SplitContinueSave(NetContinuedSavePath());
+    else if (NetContinuedSavePath() != NULL)
+        MultiplayerContinueSave(NetContinuedSavePath());
+    else
+        StartCustomMansion();
+}
+
+/// Testing aid for games over the internet (the lobby server; MM_LOBBY for a test one):
+/// MM_DEBUG_NET=host-online:<mode> hosts a public game (mode 0 Co-op, 1 Ghost Race), starting
+/// once MM_DEBUG_NET_START players are in, with mansion MM_DEBUG_AUTOSTART (0 if not set);
+/// join-online:<friend ID or game code> joins one. (host:<mode> and join:<address>, below, are
+/// the same on the local network.)
+static Boolean DebugOnlineStart(void)
+{
+    const char *net = getenv("MM_DEBUG_NET");
+    int result;
+
+    if (net == NULL)
+        return false;
+    if (strncmp(net, "host-online:", 12) == 0) {
+        result = MultiplayerConnectOnline(atoi(net + 12), true, true, NULL, NULL);
+        if (result == kMultiplayerNewGame)
+            return false;   // the host goes on to MM_DEBUG_AUTOSTART's mansion
+    } else if (strncmp(net, "join-online:", 12) == 0) {
+        char id[16];
+        Boolean isID = OnlineNormalizeID(net + 12, id);
+        result = MultiplayerConnectOnline(kNetModeRelay, false, false, isID ? NULL : net + 12, isID ? id : NULL);
+        if (result == kMultiplayerJoined) {
+            DebugStartJoinedGame();
+            return true;
+        }
+    } else
+        return false;
+    printf("MM_DEBUG_NET: couldn't %s online\n", strncmp(net, "host", 4) == 0 ? "host" : "join");
+    return true;
+}
+
 /// Testing aid: MM_DEBUG_AUTOSTART=<n> starts standard mansion n (Normal) from the title screen.
 void DebugAutoStart(void)
 {
@@ -985,15 +1053,14 @@ void DebugAutoStart(void)
     unsigned char mansionName[256] = { 0 };
     short n;
 
+    DebugUseProfile();
+    if (DebugOnlineStart())
+        return;
+    if (autoStart == NULL && net != NULL && strncmp(net, "host-online:", 12) == 0)
+        autoStart = "0";
     if (net != NULL && strncmp(net, "join:", 5) == 0) {
-        if (MultiplayerConnect(kNetModeRelay, false, net + 5) == kMultiplayerJoined) {
-            if (NetContinuedSavePath() != NULL && NetMode() == kNetModeArcade)
-                SplitContinueSave(NetContinuedSavePath());
-            else if (NetContinuedSavePath() != NULL)
-                MultiplayerContinueSave(NetContinuedSavePath());
-            else
-                StartCustomMansion();
-        }
+        if (MultiplayerConnect(kNetModeRelay, false, net + 5) == kMultiplayerJoined)
+            DebugStartJoinedGame();
         return;
     }
     if (net != NULL && strncmp(net, "host:", 5) == 0 && getenv("MM_DEBUG_NET_CONTINUE") != NULL) {
@@ -1236,9 +1303,10 @@ void RunAnimationCore(void)
     SWProcessSpriteWorld(gSpriteWorldP);
     SWAnimateSpriteWorld(gSpriteWorldP);
 
-    if (gSpriteWorldP->frameHasOccurred) {
-        if (gSpriteWorldP->tileChangeProc != TileChangeProc)
-            SWSetTileChangeProc(gSpriteWorldP, TileChangeProc);
+    if (gSpriteWorldP->frameHasOccurred && gSpriteWorldP->tileChangeProc != TileChangeProc)
+        SWSetTileChangeProc(gSpriteWorldP, TileChangeProc);
+        // (two computers: only the frames every computer plays move play on)
+    if (SWGameFrameOccurred(gSpriteWorldP)) {
         if (gDoFrameSkipping) {
             gNumFrames++;
             AnimateOneFrame(gSpriteWorldP);
@@ -1271,7 +1339,7 @@ void RunAnimationCore(void)
     }
     MM_FATAL_IF(SWStickyError());
 
-    if (gSpriteWorldP->frameHasOccurred) {
+    if (SWGameFrameOccurred(gSpriteWorldP)) {
             // An extra life every 1000 points.
         while ((gScore / 1000) * 1000 != (gOldScore / 1000) * 1000 && (gOldScore / 1000) * 1000 <= (gScore / 1000) * 1000) {
             MMPlaySound(0x23, 9, 1);
@@ -1512,6 +1580,8 @@ void TileChangeProc(SpriteWorldPtr w)
         NetFrameBegin();                // two computers: send or take this frame's keys
     if (IsMoviePlaying())
         GetKeyEventsFromMovie();
+    if (gRunningFrameCount == 0 && NetGameActive())    // (a new game: the same on every computer)
+        conveyorDelay = lavaAnimDelay = lavaFlowDelay = 0;
     if (gCurrentGameMode == kPlayingGameMode || gCurrentGameMode == kReadingSignMode)
         gRunningFrameCount++;
     if (gLayersArePausedForSaveAnim)
@@ -1866,14 +1936,26 @@ void EnemyShadowDrawProc(SpritePtr srcSpriteP, FramePtr curFrameP, float horizLo
 // ---------------------------------------------------------------------------
 // Pausing
 
+static Boolean CanPauseSharedGame(void);
+
 void TogglePause(void)
 {
+    if (!gGameIsPaused && !CanPauseSharedGame())
+        return;
     if (gCurrentGameMode == kReadingSignMode)
         CleanUpAfterSign();
     if (!gGameIsPaused)
         PauseGame();
     else
         ResumeGame();
+}
+
+/*  Two computers playing one game (relay co-op): only the player with the turn pauses it (the
+    others wait meanwhile), and not with a sign open: closing it here alone would leave this
+    computer's game different from the others'. */
+static Boolean CanPauseSharedGame(void)
+{
+    return !NetGameActive() || (!NetIsFollower() && gCurrentGameMode != kReadingSignMode);
 }
 
 /*  Pauses: dims the screen and, during play, shows the pause menu (resume, suspend,
@@ -1884,7 +1966,7 @@ void PauseGame(void)
     SpritePtr dimP, pausedP, spriteP;
     short i, x, bottom, left;
 
-    if (gEditorIsRunning || gDialogBoxIsOpen || gGameIsPaused)
+    if (gEditorIsRunning || gDialogBoxIsOpen || gGameIsPaused || !CanPauseSharedGame())
         return;
     if (gCurrentGameMode == kReadingSignMode)
         CleanUpAfterSign();
@@ -2001,6 +2083,8 @@ void HandlePausedScreenCallback(void)
     short index;
 
     KeepMusicPlaying();
+    if (NetIsConnected())
+        NetPump();              // (the others go on talking: chat, someone leaving)
     SWProcessSpriteWorld(gSpriteWorldP);
     SWAnimateSpriteWorld(gSpriteWorldP);
     if (!gSpriteWorldP->frameHasOccurred)

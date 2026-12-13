@@ -338,6 +338,7 @@ int PlayMovieFile(const char *path)
     printf("Random number seed loaded from movie file: %d \n", (int)seed);
     SelectStream(0);
     PutSeed(seed);
+    SWSeedRandom((Uint32)seed);
     return err;
 }
 
@@ -520,6 +521,7 @@ void OpenMovieFileForOutput(Boolean isNewGame, Boolean isSaveFile, float heroHor
     printf("Random number seed selected at start of movie: %d \n", (int)seed);
     SelectStream(0);
     PutSeed(seed);
+    SWSeedRandom((Uint32)seed);
 
     folder = GetMoviesFilePath(NULL);
     strcpy(mansionName, gMansionFilename);

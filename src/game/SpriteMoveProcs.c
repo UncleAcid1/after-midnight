@@ -1466,6 +1466,7 @@ void MedusasHeadMoveProc(SpritePtr spriteP)
     short distance = 200, dh, dv, dripChance;
     double angle;
     float midH, midV;
+    Boolean quiet;
 
     midH = SWGetSpriteHorizLoc(spriteP) + SWGetSpriteWidth(spriteP) / 2.0f;
     midV = SWGetSpriteVertLoc(spriteP) + SWGetSpriteHeight(spriteP) / 2.0f;
@@ -1492,9 +1493,11 @@ void MedusasHeadMoveProc(SpritePtr spriteP)
     SWSetSpriteFlipX(spriteP, SWGetSpriteHorizMoveDelta(spriteP) > 0);
 
         // hiss now and then, more often when close
-    if (medusaP->soundTimer++ > 89 && GetRandom(1, distance + 100) == 1 &&
-        FindSound(11) == -1 && FindSound(12) == -1 && FindSound(9) == -1) {
-        MMPlayStereoSound(spriteP, GetRandom(11, 12), 11, 1);
+        // (two computers: what's playing differs from one to the other, so play doesn't wait on it)
+    quiet = FindSound(11) == -1 && FindSound(12) == -1 && FindSound(9) == -1;
+    if (medusaP->soundTimer++ > 89 && GetRandom(1, distance + 100) == 1 && (quiet || NetGameActive())) {
+        if (quiet)
+            MMPlayStereoSound(spriteP, GetCosmeticRandom(11, 12), 11, 1);
         medusaP->soundTimer = 0;
     }
 
@@ -1971,9 +1974,9 @@ void BloodDripMoveProc(SpritePtr spriteP)
         SWRemoveSpriteFromAnimation(spriteP, true);
         splashP = NewBloodOrGooSplashSprite(spriteP->userData == kBloodDripSprite ? 0xbd : 0xbf);
         SWCenterSpriteOverSprite(splashP, spriteP);
-        SWOffsetSprite(splashP, 0, -GetRandom(2, 6));
+        SWOffsetSprite(splashP, 0, -GetCosmeticRandom(2, 6));
         if (DRIP(spriteP)->playsSplashSound) {
-            sound = GetRandom(14, 15);
+            sound = GetCosmeticRandom(14, 15);
             if (CountSounds(14) + CountSounds(15) < 3)
                 MMPlayStereoSound(spriteP, sound, 11, 1);
         }

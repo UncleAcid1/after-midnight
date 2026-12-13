@@ -830,24 +830,36 @@ void SWUpdateSpriteWorld(SpriteWorldPtr spriteWorldP, int updateWindow)
 static SWBoolean SWStartFrame(SpriteWorldPtr w)
 {
     double pseudoInterval;
+    unsigned long real = SWGetMilliseconds(w);
 
-    w->runningTimeCount = SWGetMilliseconds(w);
-    if (!gSWForceFrames && w->runningTimeCount - w->timeOfLastFrame < (unsigned long)(long)w->fpsTimeInterval) {
-        w->frameHasOccurred = false;
+    w->realNow = real;
+    if (!w->fixedClock)
+        w->runningTimeCount = real;
+    if (!gSWForceFrames && real - w->timeOfLastFrame < (unsigned long)(long)w->fpsTimeInterval) {
+        w->frameHasOccurred = w->gameFrameOccurred = false;
         return false;
     }
-    w->millisecsSinceLastFrame = w->runningTimeCount - w->timeOfLastFrame;
-    if (w->millisecsSinceLastFrame > w->minimumFrameRate)
-        w->millisecsSinceLastFrame = w->minimumFrameRate;
+    w->realMillisecsSinceLastFrame = real - w->timeOfLastFrame;
+    if (w->realMillisecsSinceLastFrame > w->minimumFrameRate)
+        w->realMillisecsSinceLastFrame = w->minimumFrameRate;
     w->frameHasOccurred = true;
-    w->timeOfLastFrame = w->runningTimeCount;
-    w->pseudoFrameAccum += (double)w->millisecsSinceLastFrame;
-    pseudoInterval = (w->pseudoFPS >= 0.0) ? w->pseudoFPS : (double)w->fpsTimeInterval;
-    if (pseudoInterval <= w->pseudoFrameAccum) {
-        w->pseudoFrameHasFired = true;
-        w->pseudoFrameAccum -= pseudoInterval;
+    w->timeOfLastFrame = real;
+    if (w->fixedClock) {
+            // the sprites' clock moves only in SWFixedClockTick; dialogs and fades have their own
+        w->presentationTime += w->realMillisecsSinceLastFrame;
+        if ((long)(w->presentationTime - w->runningTimeCount) < 0)
+            w->presentationTime = w->runningTimeCount;
+        w->fixedTickPending = false;
     } else {
-        w->pseudoFrameHasFired = false;
+        w->millisecsSinceLastFrame = w->realMillisecsSinceLastFrame;
+        w->pseudoFrameAccum += (double)w->millisecsSinceLastFrame;
+        pseudoInterval = (w->pseudoFPS >= 0.0) ? w->pseudoFPS : (double)w->fpsTimeInterval;
+        if (pseudoInterval <= w->pseudoFrameAccum) {
+            w->pseudoFrameHasFired = true;
+            w->pseudoFrameAccum -= pseudoInterval;
+        } else {
+            w->pseudoFrameHasFired = false;
+        }
     }
     if (w->deadSpriteLayerP->headSpriteP != NULL)
         SWFindSpritesToBeRemoved(w);
@@ -857,21 +869,102 @@ static SWBoolean SWStartFrame(SpriteWorldPtr w)
     return true;
 }
 
+#define kFixedClockStart 100000UL       ///< (as if the game had been running a while, as usual)
+#define kFixedFrameInterval 16          ///< a move every frame, as at the usual 60 frames a second
+
+void SWSetFixedClock(SpriteWorldPtr w, SWBoolean on)
+{
+    SW_ASSERT(w != NULL);
+    if (on == w->fixedClock)
+        return;
+    w->fixedClock = on;
+    w->fixedTickPending = w->inFixedFrame = false;
+    w->fixedTicks = 0;
+    w->runningTimeCount = on ? kFixedClockStart : SWGetMilliseconds(w);
+    w->presentationTime = w->runningTimeCount;
+    w->millisecsSinceLastFrame = 0;
+    w->pseudoFrameAccum = 0;
+    w->pseudoFrameHasFired = false;
+}
+
+/// One lockstep frame: the sprites' clock moves on by a 60th of a second (16 or 17 ms, so
+/// that 60 frames are exactly a second), the same on every computer.
+void SWFixedClockTick(SpriteWorldPtr w)
+{
+    unsigned long before, after;
+    double pseudoInterval;
+
+    if (w == NULL || !w->fixedClock)
+        return;
+    before = (w->fixedTicks * 1000UL + 30UL) / 60UL;
+    w->fixedTicks++;
+    after = (w->fixedTicks * 1000UL + 30UL) / 60UL;
+    w->runningTimeCount = kFixedClockStart + after;
+    w->millisecsSinceLastFrame = after - before;
+    w->pseudoFrameAccum += (double)w->millisecsSinceLastFrame;
+    pseudoInterval = (double)kFixedFrameInterval;
+    if (pseudoInterval <= w->pseudoFrameAccum) {
+        w->pseudoFrameHasFired = true;
+        w->pseudoFrameAccum -= pseudoInterval;
+    } else {
+        w->pseudoFrameHasFired = false;
+    }
+    if ((long)(w->presentationTime - w->runningTimeCount) < 0)
+        w->presentationTime = w->runningTimeCount;
+    w->fixedTickPending = true;
+}
+
+void SWSetSpriteLayerRealTime(SpriteLayerPtr spriteLayerP, SWBoolean realTime)
+{
+    if (spriteLayerP != NULL)
+        spriteLayerP->realTimeLayer = realTime;
+}
+
+void SWAllowFrameNow(SpriteWorldPtr w)
+{
+    if (w->realNow - w->timeOfLastFrame < (unsigned long)w->fpsTimeInterval)
+        w->timeOfLastFrame = w->realNow - w->fpsTimeInterval;
+}
+
+static void SWProcessSpriteAt(SpriteWorldPtr w, SpritePtr s, unsigned long now, unsigned long elapsed);
+
+/// Runs the layers' sprites for a frame that has just started.
+static void SWProcessStartedFrame(SpriteWorldPtr w, SpriteLayerPtr onlyLayerP)
+{
+    SpriteLayerPtr layerP;
+    SWBoolean wasInFixedFrame = w->inFixedFrame;
+
+        // (a dialog can open during a frame and run frames of its own: this one stays as it was)
+    w->inFixedFrame = w->fixedTickPending;
+    w->fixedTickPending = false;
+    if (onlyLayerP != NULL) {
+        SWProcessSpriteLayer(w, onlyLayerP);
+    } else {
+        for (layerP = w->headSpriteLayerP; layerP != NULL; layerP = layerP->nextSpriteLayerP) {
+            if (!layerP->layerIsNonScrolling)
+                SWProcessSpriteLayer(w, layerP);
+            else
+                w->thereAreNonScrollingLayers = true;
+        }
+    }
+    w->gameFrameOccurred = !w->fixedClock || w->inFixedFrame;
+    w->inFixedFrame = wasInFixedFrame;
+    if (w->fixedClock)
+        w->frameHasOccurred = true;
+}
+
+SWBoolean SWGameFrameOccurred(SpriteWorldPtr w)
+{
+    return w->frameHasOccurred && w->gameFrameOccurred;
+}
+
 /// Runs frame changes and move procs for all sprites, if it is time for a new frame.
 void SWProcessSpriteWorld(SpriteWorldPtr spriteWorldP)
 {
-    SpriteLayerPtr layerP;
-
     SW_ASSERT(spriteWorldP != NULL);
     gSWCurrentSpriteWorld = spriteWorldP;
-    if (SWStartFrame(spriteWorldP)) {
-        for (layerP = spriteWorldP->headSpriteLayerP; layerP != NULL; layerP = layerP->nextSpriteLayerP) {
-            if (!layerP->layerIsNonScrolling)
-                SWProcessSpriteLayer(spriteWorldP, layerP);
-            else
-                spriteWorldP->thereAreNonScrollingLayers = true;
-        }
-    }
+    if (SWStartFrame(spriteWorldP))
+        SWProcessStartedFrame(spriteWorldP, NULL);
     gSWCurrentSpriteWorld = NULL;
 }
 
@@ -880,21 +973,30 @@ void SWProcessSpriteWorldForOneLayer(SpriteWorldPtr spriteWorldP, SpriteLayerPtr
     SW_ASSERT(spriteWorldP != NULL);
     gSWCurrentSpriteWorld = spriteWorldP;
     if (SWStartFrame(spriteWorldP))
-        SWProcessSpriteLayer(spriteWorldP, spriteLayerP);
+        SWProcessStartedFrame(spriteWorldP, spriteLayerP);
     gSWCurrentSpriteWorld = NULL;
 }
 
 void SWProcessSpriteLayer(SpriteWorldPtr spriteWorldP, SpriteLayerPtr curSpriteLayerP)
 {
     SpritePtr spriteP, nextSpriteP;
+    unsigned long now = spriteWorldP->runningTimeCount, elapsed = spriteWorldP->millisecsSinceLastFrame;
 
     if (curSpriteLayerP->isPaused)
         return;
+    if (spriteWorldP->fixedClock) {
+        if (curSpriteLayerP->realTimeLayer) {
+            now = spriteWorldP->presentationTime;
+            elapsed = spriteWorldP->realMillisecsSinceLastFrame;
+        } else if (!spriteWorldP->inFixedFrame) {
+            return;             // play stands still between lockstep frames
+        }
+    }
     SWBeginDeferredSpriteDisposal();
     spriteP = curSpriteLayerP->headSpriteP;
     while (spriteP != NULL) {
         nextSpriteP = spriteP->nextSpriteP;
-        SWProcessSprite(spriteWorldP, spriteP);
+        SWProcessSpriteAt(spriteWorldP, spriteP, now, elapsed);
         if (spriteP->mountedSpriteP != NULL) {
             SpritePtr rider = spriteP->mountedSpriteP;
             if (!spriteP->mountUsesGlobalOffset)
@@ -903,7 +1005,7 @@ void SWProcessSpriteLayer(SpriteWorldPtr spriteWorldP, SpriteLayerPtr curSpriteL
             else
                 SWMoveSprite(rider, spriteWorldP->globalMountOffsetH + spriteP->drawData->horizLoc,
                              spriteP->drawData->vertLoc + spriteWorldP->globalMountOffsetV);
-            SWProcessSprite(spriteWorldP, rider);
+            SWProcessSpriteAt(spriteWorldP, rider, now, elapsed);
         }
         // The next sprite may have been removed or moved to another layer meanwhile.
         if (nextSpriteP != NULL && nextSpriteP->parentSpriteLayerP != curSpriteLayerP)
@@ -913,16 +1015,23 @@ void SWProcessSpriteLayer(SpriteWorldPtr spriteWorldP, SpriteLayerPtr curSpriteL
     SWEndDeferredSpriteDisposal();
 }
 
-/*  Advances a sprite's frame (possibly several times if frames are due) and calls its
-    move proc when its move interval has passed. */
 void SWProcessSprite(SpriteWorldPtr w, SpritePtr s)
+{
+    SWProcessSpriteAt(w, s, w->runningTimeCount, w->millisecsSinceLastFrame);
+}
+
+/*  Advances a sprite's frame (possibly several times if frames are due) and calls its
+    move proc when its move interval has passed. now and elapsed: its layer's clock. */
+static void SWProcessSpriteAt(SpriteWorldPtr w, SpritePtr s, unsigned long now, unsigned long elapsed)
 {
     double moveInterval;
     long frameIndex;
 
-    s->moveTimeAccum += (double)w->millisecsSinceLastFrame;
+    s->moveTimeAccum += (double)elapsed;
     if (s->pseudoMoveTimeInterval >= 0.0)
         moveInterval = s->pseudoMoveTimeInterval;
+    else if (w->fixedClock)
+        moveInterval = (double)kFixedFrameInterval;     // (not this computer's frame-rate settings)
     else if (w->pseudoFPS >= 0.0)
         moveInterval = 1000.0 / w->pseudoFPS;
     else
@@ -935,13 +1044,13 @@ void SWProcessSprite(SpriteWorldPtr w, SpritePtr s)
     }
 
         // Don't try to catch up on frames after a long pause.
-    if ((unsigned long)(s->frameTimeInterval * 10) < w->runningTimeCount - s->timeOfLastFrameChange)
-        s->timeOfLastFrameChange = w->runningTimeCount;
+    if ((unsigned long)(s->frameTimeInterval * 10) < now - s->timeOfLastFrameChange)
+        s->timeOfLastFrameChange = now;
 
     while (s->frameTimeInterval >= 0 &&
-           w->runningTimeCount - s->timeOfLastFrameChange >= (unsigned long)s->frameTimeInterval) {
+           now - s->timeOfLastFrameChange >= (unsigned long)s->frameTimeInterval) {
         if (s->frameTimeInterval == 0)
-            s->timeOfLastFrameChange = w->runningTimeCount;
+            s->timeOfLastFrameChange = now;
         else
             s->timeOfLastFrameChange += s->frameTimeInterval;
 
@@ -978,8 +1087,8 @@ void SWProcessSprite(SpriteWorldPtr w, SpritePtr s)
         SWSetCurrentFrameIndex(s->mountedSpriteP, s->curFrameIndex);
 
     if (s->moveTimeInterval >= 0 &&
-        (unsigned long)s->moveTimeInterval <= w->runningTimeCount - s->timeOfLastMove) {
-        s->timeOfLastMove = w->runningTimeCount;
+        (unsigned long)s->moveTimeInterval <= now - s->timeOfLastMove) {
+        s->timeOfLastMove = now;
         if (s->spriteMoveProc != NULL)
             s->spriteMoveProc(s);
     }

@@ -671,12 +671,14 @@ void MakeSpriteDripBloodOrGoo(SpritePtr spriteP, short chance, Boolean leavesSli
     if (!gFamilyFriendly && dripType == kGooDripSprite)
         dripType = kBloodDripSprite;
 
+        // (drips are only for show, and "no blood" is each player's own setting: they don't use
+        // the game's random numbers, which every computer in a shared game must draw alike)
     horizLoc = SWGetSpriteHorizLoc(spriteP) + SWGetSpriteWidth(spriteP) / 2.0f;
-    if (GetRandom(1, chance) < 2) {
+    if (GetCosmeticRandom(1, chance) < 2) {
         dripP = NewBloodOrGooDripSprite(dripType);
         if (dripP != NULL) {
             offset = (short)(SWGetSpriteWidth(spriteP) / 4.0f);
-            offset = GetRandom(-offset, offset);
+            offset = GetCosmeticRandom(-offset, offset);
             SWSetSpriteLocation(dripP, (short)(offset + (short)horizLoc - 8),
                                 (short)(spriteP->destFrameRect.bottom - 14));
             DRIP(dripP)->playsSplashSound = leavesSlime;

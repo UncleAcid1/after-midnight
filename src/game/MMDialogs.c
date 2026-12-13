@@ -1454,7 +1454,7 @@ int MMDoRandomMansionDialog(void)
     AddDialogButtons(&d, true);
     MMPlayExtraSound(kExtraSoundDice);
     start = SDL_GetTicks();
-    pick = (int)GetRandom(0, (long)count - 1);
+    pick = (int)GetCosmeticRandom(0, (long)count - 1);
 
     while (!done && !gQuitGame) {
         button = DialogFrame(&d, &mouse, &mouseDown);
@@ -1463,7 +1463,7 @@ int MMDoRandomMansionDialog(void)
             Uint32 elapsed = SDL_GetTicks() - start;
             interval = 40 + elapsed * elapsed / 9000;
             if (SDL_GetTicks() >= nextFlip) {
-                shown = count > 1 ? (shown + 1 + (int)GetRandom(0, (long)count - 2)) % count : 0;
+                shown = count > 1 ? (shown + 1 + (int)GetCosmeticRandom(0, (long)count - 2)) % count : 0;
                 if (elapsed > 1500) {
                     shown = pick;
                     rolling = false;
@@ -1483,7 +1483,7 @@ int MMDoRandomMansionDialog(void)
         if (gTypedText[0] == 'r' || gTypedText[0] == 'R' || (gControllerMenuAlt && !rolling)) {
             rolling = true;
             start = SDL_GetTicks();
-            pick = (int)GetRandom(0, (long)count - 1);
+            pick = (int)GetCosmeticRandom(0, (long)count - 1);
             SetDialogTextCentered(&d, hintP, "");
             MMPlayExtraSound(kExtraSoundDice);
         }

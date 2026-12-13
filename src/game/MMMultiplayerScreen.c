@@ -425,14 +425,14 @@ static void SpawnBird(void)
 
     if (masterP == NULL)
         return;
-    flockSize = GetRandom(1, 10) <= 7 ? 1 : GetRandom(2, 4);
+    flockSize = GetCosmeticRandom(1, 10) <= 7 ? 1 : GetCosmeticRandom(2, 4);
         // mostly where the sky shows: above the panels, below them, now and then behind them
-    switch (GetRandom(1, 6)) {
-        case 1: case 2: case 3: case 4: flockY = GetRandomFloat(20.0f, 150.0f); break;
-        case 5:                 flockY = GetRandomFloat(862.0f, 880.0f); break;
-        default:                flockY = GetRandomFloat(160.0f, 780.0f); break;
+    switch (GetCosmeticRandom(1, 6)) {
+        case 1: case 2: case 3: case 4: flockY = GetCosmeticRandomFloat(20.0f, 150.0f); break;
+        case 5:                 flockY = GetCosmeticRandomFloat(862.0f, 880.0f); break;
+        default:                flockY = GetCosmeticRandomFloat(160.0f, 780.0f); break;
     }
-    scale = GetRandomFloat(0.35f, 0.75f);
+    scale = GetCosmeticRandomFloat(0.35f, 0.75f);
     for (i = 0; i < flockSize; i++) {
         if (SWCloneSprite(masterP, &birdP, NULL, 0) != kNoError || birdP == NULL)
             return;
@@ -446,13 +446,13 @@ static void SpawnBird(void)
         SWSetSpriteTranslucencyLevel(birdP, 0xd800);
         SWSetSpriteFlipX(birdP, true);
         SWSetSpriteFrameAdvanceMode(birdP, kPatrollingMode);
-        SWSetSpriteFrameTime(birdP, (short)GetRandom(70, 110));
+        SWSetSpriteFrameTime(birdP, (short)GetCosmeticRandom(70, 110));
         SWSetSpriteFrameAdvance(birdP, 1);
-        SWSetCurrentFrameIndex(birdP, GetRandom(0, birdP->maxFrames - 1));
-        birdP->userData = (long)(flockY + (float)i * GetRandomFloat(10.0f, 22.0f));
-        birdP->miscFloat = GetRandomFloat(1.3f, 2.6f) * (0.6f + scale);
-        birdP->misc1.n = GetRandom(0, 360);
-        SWSetSpriteLocation(birdP, -80.0f - (float)i * GetRandomFloat(22.0f, 40.0f), (float)birdP->userData);
+        SWSetCurrentFrameIndex(birdP, GetCosmeticRandom(0, birdP->maxFrames - 1));
+        birdP->userData = (long)(flockY + (float)i * GetCosmeticRandomFloat(10.0f, 22.0f));
+        birdP->miscFloat = GetCosmeticRandomFloat(1.3f, 2.6f) * (0.6f + scale);
+        birdP->misc1.n = GetCosmeticRandom(0, 360);
+        SWSetSpriteLocation(birdP, -80.0f - (float)i * GetCosmeticRandomFloat(22.0f, 40.0f), (float)birdP->userData);
         SWSetSpriteMoveProc(birdP, BirdMoveProc);
         SWSetSpriteMoveTime(birdP, 16);
     }
@@ -1392,7 +1392,7 @@ void HandleMultiplayerScreenCallback(void)
     TitleScreenLightning();
     if (SDL_GetTicks() >= gMP.nextBird && gMP.phase != kPhaseSinking) {
         SpawnBird();
-        gMP.nextBird = SDL_GetTicks() + (Uint32)GetRandom(1800, 5200);
+        gMP.nextBird = SDL_GetTicks() + (Uint32)GetCosmeticRandom(1800, 5200);
     }
 
     switch (gMP.phase) {
