@@ -1,4 +1,6 @@
 build/
+build2/
+build-asan/
 .DS_Store
 __pycache__/
 *.pyc
