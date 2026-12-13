@@ -1867,7 +1867,8 @@ static Uint32 StateChecksum(void)
                 h = HashFloat(h, s->drawData->vertMoveDelta);
             }
             if (dump != NULL)
-                fprintf(dump, "L%d %d,%d,%d,%d f%ld m%d %.4f,%.4f d%.4f,%.4f\n", i, s->destFrameRect.left,
+                fprintf(dump, "L%d o%d,%d v%d %d,%d,%d,%d f%ld m%d %.4f,%.4f d%.4f,%.4f\n", i, s->oldFrameRect.left,
+                        s->oldFrameRect.top, (int)s->isVisible, s->destFrameRect.left,
                         s->destFrameRect.top, s->destFrameRect.right, s->destFrameRect.bottom, (long)s->curFrameIndex,
                         (int)s->moveProcHasFired, s->drawData ? s->drawData->horizLoc : 0.0,
                         s->drawData ? s->drawData->vertLoc : 0.0, s->drawData ? s->drawData->horizMoveDelta : 0.0,

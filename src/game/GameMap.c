@@ -68,11 +68,17 @@ static unsigned long ElapsedMillisecs(unsigned long start)
 // ---------------------------------------------------------------------------
 // Entering and running the map screen
 
+/// A game on several computers: what the map uses (loading rooms to draw them) doesn't use up
+/// the game's random numbers, which only one computer would have done.
+static Uint64 gRandomBeforeMap;
+
 void SetUpInGameMapScreen(void)
 {
     unsigned long start;
     float frameTime;
     SWError err;
+
+    gRandomBeforeMap = SWGetRandomState();
 
     InitMapCache();
     gUseOptimizedCaching = true;
@@ -861,6 +867,8 @@ void ExitInGameMapScreen(Boolean returnToGame)
     RestoreSpritesFromTempLayers(gSpriteWorldP);
     SWRestoreTileMaps(gSpriteWorldP);
     gCurrentLevel = gSavedLevelNumber;
+    if (NetGameActive())
+        SWSetRandomState(gRandomBeforeMap);
     gSpriteWorldP->backgroundTileSpriteP = saveTileBackgroundP;
     saveTileBackgroundP = NULL;
     ResetKeys();

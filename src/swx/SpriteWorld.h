@@ -620,6 +620,7 @@ int     GetRandom(int min, int max);
 /// Seeds GetRandom / GetRandomFloat (the same seed gives the same numbers on every system).
 void    SWSeedRandom(Uint32 seed);
 Uint64  SWGetRandomState(void);
+void    SWSetRandomState(Uint64 state);
 int     GetCosmeticRandom(int min, int max);
 float   GetCosmeticRandomFloat(float min, float max);
 float   GetRandomFloat(float min, float max);

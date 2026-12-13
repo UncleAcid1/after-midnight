@@ -80,6 +80,11 @@ Uint64 SWGetRandomState(void)
     return gRandomState;
 }
 
+void SWSetRandomState(Uint64 state)
+{
+    gRandomState = state;
+}
+
 void Randomize(void)
 {
     srand((unsigned)time(NULL));

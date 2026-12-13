@@ -1292,12 +1292,32 @@ static void DebugTourStep(void)
     int i, d;
 
     if (every < 0) {
-        const char *tour = getenv("MM_DEBUG_TOUR");
+        const char *tour = getenv("MM_DEBUG_TOUR"), *find = getenv("MM_DEBUG_FIND_SPRITE");
         every = tour != NULL ? atol(tour) : 0;
+        if (find != NULL) {     // testing aid: which rooms have that kind of sprite (194: save statue)
+            short level, resID, type = (short)atoi(find);
+            for (level = 0; level < 32000; level++) {
+                unsigned char *dataP;
+                long count, n;
+                resID = GEGetLevelResID(level, 1, 200);
+                if (!Resource1Exists("SPRT", resID))
+                    continue;
+                dataP = (unsigned char *)MMGetResource("SPRT", resID, GetSPRTResourceSize(resID) + 4);
+                if (dataP == NULL)
+                    continue;
+                count = (long)MMReadBE32(dataP);
+                for (n = 0; n < count; n++)
+                    if ((short)MMReadBE16(dataP + 4 + n * 0x16) == type)
+                        printf("Find: sprite %d in room %d (level %d) at %d,%d\n", type, resID, level,
+                               (short)MMReadBE16(dataP + 4 + n * 0x16 + 4), (short)MMReadBE16(dataP + 4 + n * 0x16 + 2));
+                free(dataP);
+            }
+        }
     }
     if (every <= 0 || gNumFrames % every != 0 || SplitScreenActive() || GetHeroSprite() == NULL ||
-        HERO(GetHeroSprite())->isDead || gGameOver || gEndGame || gBeatTheMansion)
-        return;
+        HERO(GetHeroSprite())->isDead || HERO(GetHeroSprite())->platformP != NULL ||
+        GetHeroSprite()->parentSpriteLayerP != gHeroSpriteLayerP || gGameOver || gEndGame || gBeatTheMansion)
+        return;         // (never off a platform: as leaving a room by walking, MoveProcSupport.c)
     pick = (unsigned long)(gNumFrames / every) * 2654435761u;
     for (i = 0; i < 4; i++) {
         d = (int)((pick >> 7) + (unsigned long)i) % 4;
