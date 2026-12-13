@@ -1372,7 +1372,52 @@ void RunAnimationCore(void)
         }
     }
     gInAnimationCore = true;
-    RunAnimationCoreInFrame();
+    if (getenv("MM_DEBUG_FRAMETIME") == NULL) {
+        RunAnimationCoreInFrame();
+    } else {        // testing aid: how long each room's frames take (the slowest rooms, now and then)
+        static struct { short level; Uint32 frames; double total, worst; } rooms[512];
+        static int numRooms = 0;
+        static Uint32 reported = 0;
+        Uint64 start = SDL_GetPerformanceCounter();
+        short level = gCurrentLevel;
+        double ms;
+        int i;
+        RunAnimationCoreInFrame();
+        ms = (double)(SDL_GetPerformanceCounter() - start) * 1000.0 / (double)SDL_GetPerformanceFrequency();
+        if (gSpriteWorldP != NULL && gSpriteWorldP->frameHasOccurred) {
+            for (i = 0; i < numRooms && rooms[i].level != level; i++)
+                ;
+            if (i == numRooms && numRooms < 512) {
+                rooms[numRooms].level = level;
+                rooms[numRooms].frames = 0;
+                rooms[numRooms].total = rooms[numRooms].worst = 0;
+                numRooms++;
+            }
+            if (i < numRooms) {
+                rooms[i].frames++;
+                rooms[i].total += ms;
+                if (ms > rooms[i].worst && rooms[i].frames > 3)     // (not the room's first frames: loading)
+                    rooms[i].worst = ms;
+            }
+        }
+        if (SDL_GetTicks() - reported > 30000) {
+            int order[512], j, k;
+            reported = SDL_GetTicks();
+            for (i = 0; i < numRooms; i++)
+                order[i] = i;
+            for (i = 0; i < numRooms; i++)          // slowest average first
+                for (j = i + 1; j < numRooms; j++)
+                    if (rooms[order[j]].total / rooms[order[j]].frames > rooms[order[i]].total / rooms[order[i]].frames) {
+                        k = order[i]; order[i] = order[j]; order[j] = k;
+                    }
+            printf("Frame times (%d rooms), slowest:\n", numRooms);
+            for (i = 0; i < numRooms && i < 8; i++)
+                printf("  room %d: %.2f ms average, %.2f ms worst, %u frames\n", rooms[order[i]].level,
+                       rooms[order[i]].total / rooms[order[i]].frames, rooms[order[i]].worst,
+                       (unsigned)rooms[order[i]].frames);
+            fflush(stdout);
+        }
+    }
     gInAnimationCore = false;
 }
 
