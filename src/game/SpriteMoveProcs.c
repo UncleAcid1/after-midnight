@@ -1945,6 +1945,8 @@ void StartSkeletonFishJump(SpritePtr spriteP)
     FishSpritePtr fishP = FISH(spriteP);
 
     fishP->firstFrame = GetRandom(0, 100) < 51 ? 0 : 9;
+    if (NetArcadeActive())      // Arcade on several computers: the same look on each (MMRoomSync.c)
+        fishP->firstFrame = (fishP->objectID & 1) ? 9 : 0;
     SWSetSpriteMoveDelta(spriteP, 0, -fishP->jumpSpeed);
     SWSetSpriteFrameRange(spriteP, fishP->firstFrame, fishP->firstFrame + 1);
     SWSetCurrentFrameIndex(spriteP, 0);

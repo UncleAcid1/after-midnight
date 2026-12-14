@@ -53,8 +53,9 @@
 
 #define kNetPort        47474
 #define kBeaconPort     47475
-#define kNetVersion     6           ///< 6: a fixed game clock, portable random numbers and math, a
-                                    ///< checksum every frame (5: Arcade Split Screen, a fixed byte order)
+#define kNetVersion     7           ///< 7: room snapshots carry sprites' speeds (6: a fixed game clock,
+                                    ///< portable random numbers and math, a checksum every frame;
+                                    ///< 5: Arcade Split Screen, a fixed byte order)
 #define kVersionMark    'V'         ///< after the roster: then kNetVersion (older hosts send neither)
 #define kBeaconMagic    "MMHD-LAN 4"
 #define kMaxFoundGames  16

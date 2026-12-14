@@ -266,6 +266,9 @@ out of step, every player's folder from that run is needed to find out why.
 | Variable | Effect |
 |---|---|
 | `MM_DEBUG_START_ROOM=<resID>` | New games start in that room |
+| `MM_DEBUG_ROOMSYNC_LOG=1` | Arcade Split Screen: every 5 s, how many room snapshots were sent, received and applied, and how many sprites were in step or corrected (and by how far) |
+| `MM_DEBUG_ROOMSYNC_ALWAYS=1` | Arcade on several computers: apply every snapshot as it comes (the old behaviour), to compare |
+| `MM_DEBUG_LEADERBOARD=1` | With a lobby on this computer or the LAN: send online records even with testing aids on |
 | `MM_DEBUG_AUTOSTART=<n>` | Starts standard mansion n (0 Hint House, 1 Falcon Manor...) on Normal straight away |
 | `MM_DEBUG_SPLIT=<game>:<players>` | With it: `coop:2`, `race:4`, `relay:3`... (no profiles needed); `coop:2:pads` plays on controllers 1, 2... |
 | `MM_DEBUG_VIRTUAL_PADS=<n>` | n pretend controllers: pad 1 is J L I K (d-pad), U (A), O (B), H (X), Y (Y); pad 2 the number row 4 6 8 5, 7, 9, 3, 0; Shift-F1...F4 unplug and re-plug controller 1-4 |
