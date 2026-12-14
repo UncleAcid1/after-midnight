@@ -128,6 +128,9 @@ the RPCS3 emulator), and plays together with the Mac and Linux versions.
   for whose turn it is, and signs whose text fills the board.
 - Random Mansion: a long name is drawn smaller to stay on the sign.
 - Less memory: pictures are no longer kept twice once they are on the graphics card.
+- Custom mansions: nine signs in Catacombs, A Deserted Holiday Village and the two Faces
+  mansions showed "the text for this sign could not be found" (their files had the text's name
+  in quotes after the number); they now show their text, and the files can exist on Windows.
 - Network games: once a game has started, a guest ignores a second start or player list from
   the network (found by sending a guest random and broken messages).
 
