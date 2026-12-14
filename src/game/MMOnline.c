@@ -19,6 +19,7 @@
 #include <errno.h>
 #include <time.h>
 #include "MMGame.h"
+#include <dirent.h>
 #include "MMProtos.h"
 
 #if !defined(_WIN32) && !defined(MM_PS3)
@@ -515,6 +516,123 @@ void OnlineNoteRecentPlayer(const char *id, const char *name)
     SavePeople();
 }
 
+/// A folder name of team saves ("coop-ID+ID") with one ID changed, the IDs sorted again (as
+/// MMMultiSave.c names them). False if the name doesn't hold that ID.
+static Boolean RenameGroup(const char *name, const char *oldID, const char *newID, char *out, size_t size)
+{
+    char ids[kMaxPlayers][16], tmp[16];
+    const char *dash = strchr(name, '-'), *p;
+    int n = 0, i, j, found = 0;
+    size_t len;
+
+    if (dash == NULL)
+        return false;
+    for (p = dash + 1; *p && n < kMaxPlayers; p += len + (p[len] == '+')) {
+        len = strcspn(p, "+");
+        if (len != 14)
+            return false;
+        memcpy(ids[n], p, 14);
+        ids[n][14] = 0;
+        if (strcmp(ids[n], oldID) == 0) {
+            snprintf(ids[n], 16, "%s", newID);
+            found = 1;
+        }
+        n++;
+    }
+    if (!found)
+        return false;
+    for (i = 0; i < n; i++)
+        for (j = i + 1; j < n; j++)
+            if (strcmp(ids[j], ids[i]) < 0) {
+                memcpy(tmp, ids[i], 16);
+                memcpy(ids[i], ids[j], 16);
+                memcpy(ids[j], tmp, 16);
+            }
+    len = (size_t)snprintf(out, size, "%.*s-", (int)(dash - name), name);
+    for (i = 0; i < n && len < size; i++)
+        len += (size_t)snprintf(out + len, size - len, "%s%s", i ? "+" : "", ids[i]);
+    return true;
+}
+
+/*  Moving to another computer: this profile takes the ID it had there (typed in), so friends
+    and team saves know it again. The profile's friends here go with it, and so do team saves
+    made here under the old ID (their folders are renamed). Returns false if it isn't an ID. */
+Boolean OnlineSetProfileID(const char *profile, const char *typed)
+{
+    char newID[16], oldID[16], line[300], from[1300], to[1300], folder[1100], renamed[200];
+    char *lines = NULL;
+    size_t used = 0, cap = 0, len;
+    FILE *file;
+    DIR *dir;
+    struct dirent *entry;
+
+    if (profile == NULL || profile[0] == 0 || !OnlineNormalizeID(typed, newID))
+        return false;
+    snprintf(oldID, sizeof(oldID), "%s", OnlineProfileID(profile));
+    if (strcmp(oldID, newID) == 0)
+        return true;
+        // Player IDs.txt without this profile's line, then its new one
+    file = fopen(GetAppSupportPath("Player IDs.txt"), "r");
+    if (file != NULL) {
+        while (fgets(line, sizeof(line), file) != NULL) {
+            char *tab = strchr(line, '\t');
+            len = strlen(line);
+            if (tab != NULL && line[0] != '#') {
+                char name[300];
+                snprintf(name, sizeof(name), "%s", tab + 1);
+                name[strcspn(name, "\r\n")] = 0;
+                if (strcmp(name, profile) == 0)
+                    continue;
+            }
+            if (used + len + 1 > cap) {
+                char *more = realloc(lines, cap = (used + len + 1) * 2);
+                if (more == NULL)
+                    break;
+                lines = more;
+            }
+            memcpy(lines + used, line, len + 1);
+            used += len;
+        }
+        fclose(file);
+    }
+    file = fopen(GetAppSupportPath("Player IDs.txt"), "w");
+    if (file == NULL) {
+        free(lines);
+        return false;
+    }
+    if (lines != NULL)
+        fputs(lines, file);
+    else
+        fputs("# Midnight Mansion HD: each player profile's ID (its friend code online)\n", file);
+    fprintf(file, "%s\t%s\n", newID, profile);
+    fclose(file);
+    free(lines);
+        // the friends kept here, unless the new ID already has some on this computer
+    snprintf(from, sizeof(from), "%s", PeoplePath(oldID));
+    snprintf(to, sizeof(to), "%s", PeoplePath(newID));
+    file = fopen(to, "r");
+    if (file != NULL)
+        fclose(file);
+    else
+        rename(from, to);
+    gPeople.ownerID[0] = 0;                 // (read again)
+        // team saves made here under the old ID
+    snprintf(folder, sizeof(folder), "%s/Multiplayer Saves", GetAppSupportPath(""));
+    dir = opendir(folder);
+    if (dir != NULL) {
+        while ((entry = readdir(dir)) != NULL) {
+            if (entry->d_name[0] == '.' || !RenameGroup(entry->d_name, oldID, newID, renamed, sizeof(renamed)))
+                continue;
+            snprintf(from, sizeof(from), "%s/%s", folder, entry->d_name);
+            snprintf(to, sizeof(to), "%s/%s", folder, renamed);
+            rename(from, to);
+        }
+        closedir(dir);
+    }
+    printf("Online: profile %s now has the ID %s (was %s)\n", profile, newID, oldID);
+    return true;
+}
+
 // ---------------------------------------------------------------------------
 // The lobby server's address ("Online.txt", or MM_LOBBY)
 
@@ -578,6 +696,8 @@ static struct {
     int         numGames;
     OnlineFriendStatus friends[kMaxOnlineFriends];
     int         numFriendStatus;
+    OnlineInvite invites[4];
+    int         numInvites;
     Boolean     listArrived;
     char        incoming[kMaxPlayers][64];  ///< hosting: guests the lobby is holding for us
     int         numIncoming;
@@ -740,6 +860,17 @@ static void HandleLobbyMessage(const char *line)
             snprintf(f->code, sizeof(f->code), "%s", JStr(&doc, c, "code"));
             f->online = JNum(&doc, c, "online") != 0;
         }
+        gLobby.numInvites = 0;
+        arr = JGet(&doc, root, "invites");      // (a lobby from before invites has none)
+        for (c = arr >= 0 ? doc.v[arr].child : -1; c >= 0 && gLobby.numInvites < 4; c = doc.v[c].next) {
+            OnlineInvite *inv = &gLobby.invites[gLobby.numInvites++];
+            memset(inv, 0, sizeof(*inv));
+            snprintf(inv->code, sizeof(inv->code), "%s", JStr(&doc, c, "code"));
+            snprintf(inv->hostName, sizeof(inv->hostName), "%s", JStr(&doc, c, "host"));
+            snprintf(inv->hostID, sizeof(inv->hostID), "%s", JStr(&doc, c, "host_id"));
+            snprintf(inv->save, sizeof(inv->save), "%s", JStr(&doc, c, "save"));
+            inv->mode = (int)JNum(&doc, c, "mode");
+        }
         gLobby.listArrived = true;
     } else if (strcmp(op, "incoming") == 0) {
             // hosting: someone wants to join; we open a connection for them (OnlineAttach)
@@ -851,6 +982,20 @@ void OnlineBrowse(Boolean on)
 }
 
 /// Offers a game (once connected). mode: kNetModeRelay or kNetModeRace.
+/// Hosting: asks a player in (their game shows the invitation on the main menu).
+void OnlineInvitePlayer(const char *id, const char *saveName)
+{
+    char line[300], quoted[120], norm[16];
+
+    if (!OnlineNormalizeID(id, norm))
+        return;
+    JQuote(quoted, sizeof(quoted), saveName != NULL ? saveName : "");
+    snprintf(line, sizeof(line), "{\"op\":\"invite\",\"to\":\"%s\",\"save\":%s}\n", norm, quoted);
+    LobbySend(line);
+    printf("Online: invited %s%s%s\n", norm, saveName != NULL && saveName[0] ? " to continue " : "",
+           saveName != NULL ? saveName : "");
+}
+
 void OnlineHost(int mode, Boolean isPublic, int character)
 {
     char line[200];
@@ -1001,6 +1146,7 @@ void OnlineDisconnect(void) {}
 void OnlinePoll(void) {}
 void OnlineBrowse(Boolean on) { (void)on; OnlineConnect(); }
 void OnlineHost(int mode, Boolean isPublic, int character) { (void)mode; (void)isPublic; (void)character; }
+void OnlineInvitePlayer(const char *id, const char *saveName) { (void)id; (void)saveName; }
 void OnlineJoin(const char *code, const char *hostID) { (void)code; (void)hostID; }
 int OnlineTakePairedSocket(Uint8 *leftover, int *leftoverLen, int max) { (void)leftover; (void)max; *leftoverLen = 0; return -1; }
 Boolean OnlineNextIncoming(char *ticket, size_t size) { (void)ticket; (void)size; return false; }
@@ -1020,6 +1166,14 @@ const char *OnlineHostedCode(void) { return gLobby.hosted ? gLobby.hostedCode : 
 const char *OnlinePeerID(void) { return gLobby.peerID; }
 const char *OnlinePeerName(void) { return gLobby.peerName; }
 void OnlineClearError(void) { gLobby.error[0] = 0; }
+
+int OnlineGetInvites(OnlineInvite *out, int max)
+{
+    int i;
+    for (i = 0; i < gLobby.numInvites && i < max; i++)
+        out[i] = gLobby.invites[i];
+    return i;
+}
 
 int OnlineGetGames(OnlineGame *out, int max)
 {

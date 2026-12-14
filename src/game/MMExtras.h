@@ -218,6 +218,8 @@ int  MultiplayerConnectOnline(int netMode, Boolean host, Boolean isPublic, const
 void ShowMissingMansionMessage(void);
 // The multiplayer screen (MMMultiplayerScreen.c)
 void EnterMultiplayerScreen(void);
+void TitleScreenWatchInvites(void);
+void TitleScreenStopWatchingInvites(void);
 void EnterMultiplayerScreenAgain(void);
 void HandleMultiplayerScreenCallback(void);
 Boolean IsMultiplayerScreenActive(void);
@@ -296,6 +298,10 @@ int  SplitContinueSave(const char *path);
 // Split screen co-op: what one player does happens in everyone's game (MMCoopSync.c)
 void CoopSyncShareState(void (*share)(void *, size_t));
 void CoopSyncReset(void);
+Boolean CoopShieldsPerPlayer(void);
+void CoopShieldPickedUp(void);
+void CoopGiveTeamShields(void);
+void CoopShowSaveStatue(void);
 void CoopSyncApply(void);
 void CoopPostLeverPulled(SpritePtr leverP);
 void CoopPostSwitchPressed(SpritePtr switchP);
@@ -400,6 +406,13 @@ typedef struct OnlineGame {
     int     character;
     int     numPlayers;         ///< in the host's waiting room so far
 } OnlineGame;
+typedef struct OnlineInvite {      ///< a host asking this player into their game
+    char    code[32];
+    char    hostName[64];
+    char    hostID[16];
+    int     mode;
+    char    save[48];           ///< the team save it continues ("" for a new game)
+} OnlineInvite;
 typedef struct OnlineFriend {
     char    id[16];
     char    name[64];
@@ -417,6 +430,7 @@ int  OnlineGetFriends(OnlineFriend *out, int max);
 int  OnlineGetRecentPlayers(OnlineFriend *out, int max);
 Boolean OnlineIsFriend(const char *id);
 Boolean OnlineNormalizeID(const char *typed, char *out);
+Boolean OnlineSetProfileID(const char *profile, const char *typed);  ///< moving to another computer: the ID it had there
 Boolean OnlineAddFriend(const char *id, const char *name);
 void OnlineRemoveFriend(const char *id);
 void OnlineNoteRecentPlayer(const char *id, const char *name);
@@ -444,6 +458,9 @@ const char *OnlinePeerID(void);
 const char *OnlinePeerName(void);
 void OnlineClearError(void);
 int  OnlineGetGames(OnlineGame *out, int max);
+int  LiveWaitTypedDigit(void);                                   ///< a waiting dialog's poll: 1-9 typed (MMDialogs.c)
+void OnlineInvitePlayer(const char *id, const char *saveName);  ///< hosting: ask them in
+int  OnlineGetInvites(OnlineInvite *out, int max);              ///< who has asked this player in
 Boolean OnlineFriendStatusFor(const char *id, OnlineFriendStatus *out);
 void OnlineShareState(void (*share)(void *, size_t));
 
@@ -474,6 +491,7 @@ typedef struct MultiSaveInfo {
     char    turnID[16];
 } MultiSaveInfo;
 const char *MultiSaveFolderForCurrentGame(int mode);
+Boolean MultiSaveNewestWithPlayer(int mode, const char *id, MultiSaveInfo *out);
 Boolean MultiSaveWrite(int mode, const char *saveName);
 int  MultiSaveList(int mode, char ids[][16], int count, MultiSaveInfo *out, int max);
 int  MultiSaveListForCurrentGroup(int mode, MultiSaveInfo *out, int max);

@@ -890,6 +890,9 @@ void HandleTitleScreenCallback(void)
     }
 
     gFadeInButtonsDelay++;
+    TitleScreenWatchInvites();          // a friend asking this player into their online game
+    if (gCurrentGameMode != kTitleScreenMode)
+        return;
     mouseDown = MMGetMouse(&mouse);
     SWConvertCoordinates(gSpriteWorldP, &mouse);
     button = ProcessButtonSprites(gTopSpriteLayerP, gTopSpriteLayerP, mouse, mouseDown, false, NULL);
@@ -1007,6 +1010,7 @@ void HandleTitleScreenCallback(void)
 
 void ExitTitleScreen(void)
 {
+    TitleScreenStopWatchingInvites();
     gCurrentGameMode = kNoGameMode;
     gSpriteWorldIsValid = false;
     MMDisposeAllSpritesInSpriteWorld(gSpriteWorldP);

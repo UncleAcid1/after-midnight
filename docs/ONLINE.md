@@ -149,6 +149,7 @@ A connection starts in lobby mode: one JSON object per line.
 | `join` (a code, or a friend's ID) | to the host: `incoming` (a ticket and who it is) |
 | `attach` (the host, on a new connection: the ticket) | `paired` to both sides, or `error` |
 | `start` / `cancel` (the host) | `started` / `cancelled` |
+| `invite` (the host: a player's ID, and the team save it continues) | in that player's `games`: `invites` (while the game has room) |
 
 The host's game is the hub, as on a local network: each guest gets a connection of its own to
 it. For every joiner the host opens one more connection to the server and `attach`es it with
@@ -172,6 +173,19 @@ what multiplayer saves are filed under. Typing a code is forgiving: spaces, dash
 I or L for 1 are all accepted. Friends and recent players are per profile, in
 `Friends/<ID>.txt`. Adding a friend is one-sided (like following): they see your private games
 once they add you back.
+
+**Moving to another computer.** The ID belongs to the profile, so a player keeps theirs: on the
+new computer, Multiplayer > Friends > "Use my code from another computer..." takes the old
+code. The profile's friends file and team saves are renamed to it; copy the old computer's
+`Multiplayer Saves` folder (next to the preferences) across too, and the team's saves carry on
+there.
+
+**Invitations.** A host online invites friends who are online from the waiting screen (each
+one's number). When the host has a team save of that game type, its players are invited at
+once, so once they're in the host can continue it. An invitation shows on the invited
+player's main menu (the title screen listens to the lobby while the profile has friends or
+recent players): "Ann invited you to continue "Hint House" together. Join?" Joining goes
+straight into the host's game.
 
 ## Not done (ideas for later)
 

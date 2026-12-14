@@ -235,6 +235,47 @@ int MultiSaveList(int mode, char ids[][16], int count, MultiSaveInfo *out, int m
     return n;
 }
 
+/// The newest team save (of that kind) this player is in, with anyone: for inviting that team
+/// to continue it (hosting online). False if there's none.
+Boolean MultiSaveNewestWithPlayer(int mode, const char *id, MultiSaveInfo *out)
+{
+    char folder[1100], prefix[16], ids[kMaxPlayers][16];
+    const char *p;
+    struct dirent *entry;
+    MultiSaveInfo *one;
+    Boolean found = false;
+    size_t len;
+    DIR *dir;
+    int n;
+
+    if (id == NULL || strlen(id) != 14 || (one = malloc(sizeof(MultiSaveInfo))) == NULL)
+        return false;
+    snprintf(prefix, sizeof(prefix), "%s-", ModeName(mode));
+    snprintf(folder, sizeof(folder), "%s/Multiplayer Saves", GetAppSupportPath(""));
+    dir = opendir(folder);
+    if (dir == NULL) {
+        free(one);
+        return false;
+    }
+    while ((entry = readdir(dir)) != NULL) {
+        if (strncmp(entry->d_name, prefix, strlen(prefix)) != 0 || strstr(entry->d_name, id) == NULL)
+            continue;
+        for (n = 0, p = entry->d_name + strlen(prefix); *p && n < kMaxPlayers; p += len + (p[len] == '+')) {
+            len = strcspn(p, "+");
+            if (len != 14)
+                break;
+            snprintf(ids[n++], 16, "%.14s", p);
+        }
+        if (n >= 2 && MultiSaveList(mode, ids, n, one, 1) == 1 && (!found || one->savedAt > out->savedAt)) {
+            *out = *one;
+            found = true;
+        }
+    }
+    closedir(dir);
+    free(one);
+    return found;
+}
+
 /// The saves of whoever plays now (the multiplayer setup's players).
 int MultiSaveListForCurrentGroup(int mode, MultiSaveInfo *out, int max)
 {

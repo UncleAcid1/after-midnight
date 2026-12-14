@@ -39,7 +39,7 @@ enum {
     kRowHeader, kRowLocalGame, kRowFoundGame, kRowHost, kRowJoinAddress, kRowSearching,
     kRowPlayer, kRowAddPlayer, kRowRemovePlayer, kRowChooseMansion, kRowCustomMansion, kRowBackToGames,
     kRowGoOnline, kRowOnlineGame, kRowHostPublic, kRowHostPrivate, kRowJoinCode, kRowGoFriends, kRowLobbyAddress,
-    kRowAddFriend, kRowFriend, kRowRecent, kRowBackToOnline, kRowInfo, kRowContinueSave, kRowControllers
+    kRowAddFriend, kRowMoveID, kRowFriend, kRowRecent, kRowBackToOnline, kRowInfo, kRowContinueSave, kRowControllers
 };
 
 typedef struct ModeInfo {
@@ -944,6 +944,25 @@ static void ActivateRow(Row *r)
                 }
             }
             break;
+        case kRowMoveID: {
+            char profile[256];
+            text[0] = 0;
+            SWCopyPascalStringToCString((ConstStringPtr)gCurrentPlayerName, profile);
+            if (EnterText("Your code from the other computer (like ABCD-EFGH-JKLM):", text, 20)) {
+                if (!OnlineNormalizeID(text, norm))
+                    ShowNote("That isn't a friend code: it's 12 letters and digits.");
+                else if (strcmp(norm, OnlineMyID()) == 0)
+                    ShowNote("That's already your code on this computer.");
+                else if (OnlineSetProfileID(profile, norm)) {
+                    snprintf(text, sizeof(text), "This profile's code is now %s. To play your team saves here, "
+                             "copy the \"Multiplayer Saves\" folder from the other computer too.", norm);
+                    ShowNote(text);
+                    OnlineDisconnect();         // (the lobby hears the new code)
+                    OnlineBrowse(true);
+                }
+            }
+            break;
+        }
         case kRowFriend:
             FriendChosen(&gMP.friends[r->arg]);
             break;
@@ -1147,6 +1166,7 @@ static void BuildFriendRows(void)
     snprintf(text, sizeof(text), "Your friend code:  %s", OnlineMyID());
     AddRow(kRowInfo, 0, text, "Give it to friends so they can add you");
     AddRow(kRowAddFriend, 0, "Add a friend by their code...", NULL);
+    AddRow(kRowMoveID, 0, "Use my code from another computer...", "Your friends and team saves find you again");
     AddRow(kRowHeader, 0, "Friends", NULL);
     gMP.numFriends = OnlineGetFriends(gMP.friends, kMaxOnlineFriends);
     for (i = 0, shown = 0; i < gMP.numFriends && shown < 5; i++, shown++) {
@@ -1384,6 +1404,107 @@ static float Ease(float t)
     return t <= 0 ? 0 : t >= 1 ? 1 : t * t * (3.0f - 2.0f * t);
 }
 
+// ---------------------------------------------------------------------------
+// Invitations: a friend hosting online asks this player in (to continue their team save, or
+// a new game). The title screen keeps an eye on the lobby for them.
+
+static struct {
+    Boolean     watching;           ///< the title screen connected to the lobby
+    char        id[16];             ///< as this player
+    Uint32      triedAt;
+    char        answered[8][32];    ///< game codes already asked about
+    int         numAnswered;
+    Boolean     havePending;        ///< accepted: join it once the Multiplayer screen is up
+    OnlineInvite pending;
+} gInviteWatch;
+
+static Boolean InviteAnswered(const OnlineInvite *inv)
+{
+    int i;
+
+    for (i = 0; i < gInviteWatch.numAnswered; i++)
+        if (strcmp(gInviteWatch.answered[i], inv->code) == 0)
+            return true;
+    snprintf(gInviteWatch.answered[gInviteWatch.numAnswered % 8], 32, "%s", inv->code);
+    gInviteWatch.numAnswered++;
+    return false;
+}
+
+/// The title screen, each frame: with friends or recent players, listen for invitations, and
+/// ask about each one.
+void TitleScreenWatchInvites(void)
+{
+    OnlineFriend one;
+    OnlineInvite invites[4];
+    const char *choices[2] = { "Join", "Not now" };
+    const char *myID;
+    char title[200];
+    int n, i;
+
+    if (!gCurrentPlayerNameExists || gMP.active || gCurrentGameMode != kTitleScreenMode)
+        return;
+    myID = OnlineMyID();
+    if (gInviteWatch.watching && strcmp(gInviteWatch.id, myID) != 0) {
+        OnlineDisconnect();                 // another player chosen: listen as them
+        gInviteWatch.watching = false;
+        gInviteWatch.triedAt = 0;
+    }
+    if (!gInviteWatch.watching || (!OnlineIsConnecting() && !OnlineIsReady())) {
+            // (again now and then, if the lobby couldn't be reached)
+        if (gInviteWatch.triedAt != 0 && SDL_GetTicks() - gInviteWatch.triedAt < (gInviteWatch.watching ? 60000u : 5000u))
+            return;
+        gInviteWatch.triedAt = SDL_GetTicks();
+        if (OnlineGetFriends(&one, 1) + OnlineGetRecentPlayers(&one, 1) == 0)
+            return;                         // nobody to be invited by
+        snprintf(gInviteWatch.id, sizeof(gInviteWatch.id), "%s", myID);
+        OnlineDisconnect();
+        OnlineBrowse(true);
+        gInviteWatch.watching = true;
+        return;
+    }
+    OnlinePoll();
+    n = OnlineGetInvites(invites, 4);
+    for (i = 0; i < n; i++) {
+        if (InviteAnswered(&invites[i]))
+            continue;
+        if (invites[i].save[0])
+            snprintf(title, sizeof(title), "%s invited you to continue \"%s\" together, in %s. Join?",
+                     invites[i].hostName, invites[i].save, kNetModeNames[invites[i].mode >= 0 && invites[i].mode <= kNetModeArcade ? invites[i].mode : 0]);
+        else
+            snprintf(title, sizeof(title), "%s invited you to play %s together. Join?", invites[i].hostName,
+                     kNetModeNames[invites[i].mode >= 0 && invites[i].mode <= kNetModeArcade ? invites[i].mode : 0]);
+        if (DoSimpleChoiceDialog(title, choices, 2, 0) == 0) {
+            gInviteWatch.pending = invites[i];
+            gInviteWatch.havePending = true;
+            TitleScreenStopWatchingInvites();
+            EnterMultiplayerScreen();
+        }
+        return;
+    }
+}
+
+/// Leaving the title screen (or answering an invitation): the lobby connection goes.
+void TitleScreenStopWatchingInvites(void)
+{
+    if (!gInviteWatch.watching)
+        return;
+    gInviteWatch.watching = false;
+    gInviteWatch.triedAt = 0;
+    OnlineDisconnect();
+}
+
+/// The Multiplayer screen is up after an invitation was accepted: join that game.
+static void JoinAcceptedInvite(void)
+{
+    if (!gInviteWatch.havePending)
+        return;
+    gInviteWatch.havePending = false;
+    gMP.mode = ModeForNetMode(gInviteWatch.pending.mode);
+    snprintf(gJoin.code, sizeof(gJoin.code), "%s", gInviteWatch.pending.code);
+    snprintf(gJoin.hostID, sizeof(gJoin.hostID), "%s", gInviteWatch.pending.code[0] ? "" : gInviteWatch.pending.hostID);
+    StartNetworkGame(kRowOnlineGame, NULL);
+}
+
 void HandleMultiplayerScreenCallback(void)
 {
     float t;
@@ -1413,6 +1534,10 @@ void HandleMultiplayerScreenCallback(void)
             TakeControllerMenuPresses();
             break;
         case kPhaseMenu:
+            if (gInviteWatch.havePending) {
+                JoinAcceptedInvite();
+                break;
+            }
             if (gMP.view == kViewOnline || gMP.view == kViewFriends)
                 OnlinePoll();
             BuildRows();

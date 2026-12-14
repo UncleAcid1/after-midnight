@@ -860,6 +860,16 @@ Boolean RunWaitDialog(const char *title, const char *message, Boolean (*poll)(vo
 /// A message that can change while it's shown (message() is asked again every frame), with
 /// Cancel, and Okay while canStart() says so (canStart NULL: no Okay). poll() returns 1 when
 /// done (the dialog returns true), -1 to give up (false), 0 to keep waiting. Okay returns true.
+/// From a RunLiveWaitDialog poll: the digit typed this frame (1-9), or 0.
+int LiveWaitTypedDigit(void)
+{
+    const char *c;
+    for (c = gTypedText; *c; c++)
+        if (*c >= '1' && *c <= '9')
+            return *c - '0';
+    return 0;
+}
+
 Boolean RunLiveWaitDialog(const char *title, void (*message)(char *, size_t, void *), int (*poll)(void *),
                           Boolean (*canStart)(void *), void *context)
 {

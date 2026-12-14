@@ -16,6 +16,10 @@ forwarding). A connection starts in lobby mode, one JSON object per line:
     -> {"op": "host", "mode": 0, "public": true, "character": 0}
     <- {"op": "hosted", "code": "RAVEN-4821"}
 
+    -> {"op": "invite", "to": "WXYZ-...", "save": "Hint House"}   (the host: a player to ask in)
+    (the invited player's "games" then also has "invites": [{"code", "host", "host_id", "mode",
+     "save"}...], for as long as the game can be joined)
+
     -> {"op": "join", "code": "RAVEN-4821"}          (or "host_id": a friend's ID)
     <- {"op": "error", "msg": "..."}                 (no such game, game full...)
 
@@ -338,6 +342,7 @@ class Game:
         self.players = 1            # the host, and the guests let in so far
         self.tickets = {}           # ticket -> (joiner, future) waiting for the host's connection
         self.started = False
+        self.invited = {}           # player ID -> the saved game they're asked to continue ("" for a new one)
 
     def open_places(self):
         return MAX_PLAYERS - self.players - len(self.tickets)
@@ -587,6 +592,13 @@ class Lobby:
                         log.info("%s starts %s with %d players", client.name, game.code, game.players)
                     client.hosting = None
                 client.send({"op": "cancelled" if op == "cancel" else "started"})
+            elif op == "invite":
+                    # the host asks someone in (a friend, or a team save's other players)
+                to = str(msg.get("to", "")).upper()
+                if client.hosting is not None and ID_PATTERN.match(to) and to != client.id and \
+                        len(client.hosting.invited) < 16:
+                    client.hosting.invited[to] = clean_name(msg.get("save", ""))[:40] if msg.get("save") else ""
+                    log.info("%s invites %s to %s", client.name, to, client.hosting.code)
             elif op == "join":
                 if client.id is None:
                     client.send({"op": "error", "msg": "Say hello first."})
@@ -670,7 +682,13 @@ class Lobby:
                 "code": c.hosting.code if c is not None and c.hosting is not None and c.hosting.open_places() > 0
                 else "",
             })
-        client.send({"op": "games", "games": games[:50], "friends": status})
+        invites = []
+        if client.id:
+            for game in self.games.values():
+                if client.id in game.invited and game.open_places() > 0 and game.host is not client:
+                    invites.append({"code": game.code, "host": game.host.name, "host_id": game.host.id,
+                                    "mode": game.mode, "save": game.invited[client.id]})
+        client.send({"op": "games", "games": games[:50], "friends": status, "invites": invites[:4]})
 
     async def relay(self, a, b):
         """Both sides of a game: bytes one way and the other until either hangs up. Each side's

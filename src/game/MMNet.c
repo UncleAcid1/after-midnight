@@ -1009,18 +1009,96 @@ static void SendBeacon(void)
     sendto(gNet.beaconSock, message, (size_t)len, 0, (struct sockaddr *)&to, sizeof(to));
 }
 
+/*  Hosting online: invitations. Continuing a team save asks its other players in by itself; any
+    online friend can be asked in with a number key (their main menu shows it). */
+static struct {
+    char    ids[8][16];
+    int     count;
+    Boolean teamDone;
+    char    save[48];
+    OnlineFriend online[9];         ///< the friends online now, as numbered in the message
+    int     numOnline;
+} gInvites;
+
+static Boolean InGameAlready(const char *id)
+{
+    int p;
+    for (p = 0; p < gNet.numPlayers; p++)
+        if (strcmp(gNet.ids[p], id) == 0)
+            return true;
+    return false;
+}
+
+static void InviteOnce(const char *id)
+{
+    int i;
+    for (i = 0; i < gInvites.count; i++)
+        if (strcmp(gInvites.ids[i], id) == 0)
+            return;
+    if (gInvites.count < 8)
+        snprintf(gInvites.ids[gInvites.count++], 16, "%s", id);
+    OnlineInvitePlayer(id, gInvites.save);
+}
+
+static Boolean WasInvited(const char *id)
+{
+    int i;
+    for (i = 0; i < gInvites.count; i++)
+        if (strcmp(gInvites.ids[i], id) == 0)
+            return true;
+    return false;
+}
+
+/// The friends who are online and not in the game yet, numbered for the waiting room.
+static void ListOnlineFriends(void)
+{
+    OnlineFriend friends[kMaxOnlineFriends];
+    OnlineFriendStatus st;
+    int n = OnlineGetFriends(friends, kMaxOnlineFriends), i;
+
+    gInvites.numOnline = 0;
+    for (i = 0; i < n && gInvites.numOnline < 9; i++)
+        if (OnlineFriendStatusFor(friends[i].id, &st) && st.online && !InGameAlready(friends[i].id)) {
+            gInvites.online[gInvites.numOnline] = friends[i];
+            if (st.name[0])
+                snprintf(gInvites.online[gInvites.numOnline].name, 64, "%s", st.name);
+            gInvites.numOnline++;
+        }
+}
+
+static void InviteLines(char *text, size_t size)
+{
+    size_t n = 0;
+    int i;
+
+    text[0] = 0;
+    if (!gHostCode[0])
+        return;
+    if (gInvites.teamDone && gInvites.count > 0)
+        n += (size_t)snprintf(text + n, size - n, "\rYour team from \"%s\" was invited: their main menu shows it.",
+                              gInvites.save);
+    ListOnlineFriends();
+    if (gInvites.numOnline > 0 && n < size) {
+        n += (size_t)snprintf(text + n, size - n, "\rInvite a friend who's online: press their number.");
+        for (i = 0; i < gInvites.numOnline && n < size; i++)
+            n += (size_t)snprintf(text + n, size - n, "\r    %d   %s%s", i + 1, gInvites.online[i].name,
+                                  WasInvited(gInvites.online[i].id) ? " (invited)" : "");
+    }
+}
+
 static void HostMessage(char *text, size_t size, void *unused)
 {
-    char players[400];
+    char players[400], invites[600];
 
     (void)unused;
     PlayerList(players, sizeof(players));
+    InviteLines(invites, sizeof(invites));
     if (gHostCode[0])
         snprintf(text, size,
-                 "Your game's code:  %s\r%s\r\rPlaying: %s\r\r%s", gHostCode,
+                 "Your game's code:  %s\r%s\r\rPlaying: %s\r%s\r%s", gHostCode,
                  gHostPublic ? "It's in everyone's list of online games."
                              : "Private: your friends see it in their list; others need the code.",
-                 players,
+                 players, invites,
                  gNet.numPlayers < 2 ? "Waiting for players (up to 4)..."
                  : gNet.numPlayers < kMaxPlayers ? "Press Okay to start, or wait for more (up to 4)." : "Press Okay to start.");
     else
@@ -1257,6 +1335,25 @@ static int OnlineGatherPoll(void *unused)
 
     (void)unused;
     OnlinePoll();
+    if (OnlineIsReady() && !gInvites.teamDone) {
+            // the team of the host's newest saved game (of this kind) is asked in: once they're
+            // in, the host can continue it (the choice comes after everyone has joined)
+        MultiSaveInfo info;
+        int i;
+        gInvites.teamDone = true;
+        if (MultiSaveNewestWithPlayer(gNet.mode == kNetModeArcade ? kMultiSaveArcade : kMultiSaveCoop, OnlineMyID(),
+                                      &info) && gNet.mode != kNetModeRace) {
+            snprintf(gInvites.save, sizeof(gInvites.save), "%.40s", info.mansion[0] ? info.mansion : info.name);
+            for (i = 0; i < info.numPlayers; i++)
+                if (info.ids[i][0] && strcmp(info.ids[i], OnlineMyID()) != 0)
+                    InviteOnce(info.ids[i]);
+        }
+    }
+    {
+        int digit = LiveWaitTypedDigit();
+        if (digit >= 1 && digit <= gInvites.numOnline)
+            InviteOnce(gInvites.online[digit - 1].id);
+    }
     while (OnlineNextIncoming(ticket, sizeof(ticket))) {
         sock = OnlineAttach(ticket, leftover, &len, (int)sizeof(leftover));
         if (sock >= 0)
@@ -1309,6 +1406,8 @@ Boolean NetHostGameOnline(Boolean isPublic)
         return false;
     }
     snprintf(gHostCode, sizeof(gHostCode), "%s", code);
+    memset(&gInvites, 0, sizeof(gInvites));
+    OnlineBrowse(true);                 // (the friends' status, for inviting them)
     gNet.active = true;
     started = RunLiveWaitDialog("Host Online", HostMessage, OnlineGatherPoll, HostCanStart, NULL);
     if (!started && OnlineFailed())
