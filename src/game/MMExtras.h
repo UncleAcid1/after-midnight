@@ -554,6 +554,7 @@ void OnlineShareState(void (*share)(void *, size_t));
 #define kChatMaxLength 120
 void ChatNoteGameStarting(char names[][64], int numPlayers, int localPlayer, Boolean online);
 void ChatReceived(const char *name, const char *text, int player);
+void ChatNotice(const char *text);
 Boolean ChatAvailable(void);
 Boolean ChatIsTyping(void);
 Boolean ChatHandleEvent(const SDL_Event *event);

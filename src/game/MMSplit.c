@@ -65,7 +65,7 @@ typedef struct SplitPlayer {
     SDL_Event       queue[kEventQueueSize];
     int             queueHead, queueTail;
     int             status;
-    int             debugAction;    ///< testing aid: 1 finish, 2 die
+    int             debugAction;    ///< testing aid: 1 finish, 2 die, 3/4 shield, 5 team save
     Boolean         presented;      ///< drew a frame since the last time events were pumped
     Boolean         pumped;
     Boolean         releaseKeys;    ///< let go of every key and button before its next input
@@ -75,6 +75,7 @@ typedef struct SplitPlayer {
     int             place;          ///< 1st, 2nd... (race)
     Uint32          remoteElapsedMs;///< a remote player's race time so far
     Boolean         left;           ///< a remote player who left the game
+    Boolean         cutOff;         ///< ...or one out of reach: the host, who linked us, left
     ObjectsCarriedRec lastObjects;  ///< co-op: redo the status bar when the shared items change
 
         // published every frame for the other players (phantoms, map)
@@ -676,11 +677,12 @@ static void RouteKey(Split *s, SDL_Event *e)
         control = -1;
 
         // testing aid (MM_DEBUG_CHEATS): F5/F6 player 1 finishes/dies, F7/F8 player 2, ...;
-        // with Shift, picks up / uses up a shield
+        // with Shift, picks up / uses up a shield; with Ctrl, uses a save statue
     if (sym >= SDLK_F5 && sym <= SDLK_F12 && getenv("MM_DEBUG_CHEATS") != NULL) {
         int player = (sym - SDLK_F5) / 2;
         if (e->type == SDL_KEYDOWN && player < s->numPlayers)
-            s->players[player].debugAction = (sym - SDLK_F5) % 2 + 1 + ((e->key.keysym.mod & KMOD_SHIFT) ? 2 : 0);
+            s->players[player].debugAction = (e->key.keysym.mod & KMOD_CTRL) ? 5 :
+                                              (sym - SDLK_F5) % 2 + 1 + ((e->key.keysym.mod & KMOD_SHIFT) ? 2 : 0);
         return;
     }
 
@@ -1016,10 +1018,13 @@ void SplitSaveTeam(void)
         ShowSavedNotice(me->index, "Saved");     // a race: lives back, a checkpoint
         return;
     }
-    if (s->network) {
+    if (s->network && NetArcadeActive() && (NetLocalPlayer() == 0 || !NetPlayerLeft(0))) {
         TeamSaveNetRequest();
         return;
     }
+        // (on several computers once the host has gone: this computer saves what it has, the
+        // team's game and its own players' places; the others' are missing, as when their part
+        // doesn't come in)
     folder = MultiSaveFolderForCurrentGame(kMultiSaveArcade);
     if (folder == NULL)
         return;
@@ -1031,13 +1036,15 @@ void SplitSaveTeam(void)
     t.team = TeamSaveCapture(false, &t.teamLength);
     for (i = 0; i < s->numPlayers; i++) {
         PartCapture c = { NULL, 0 };
+        if (s->players[i].remote)
+            continue;
         WithPlayerGlobals(&s->players[i], CapturePart, &c);
         t.parts[i] = c.data;
         t.partLengths[i] = c.length;
     }
     GameLog("split: team save in %s (room %d)", folder, gCurrentLevel);
-    ShowSavedNotice(me->index, t.team != NULL && TeamSaveStore(folder, &t) ? "Team game saved"
-                                                                         : "The team's game couldn't be saved");
+    ShowSavedNotice(me->index, t.team == NULL || !TeamSaveStore(folder, &t) ? "The team's game couldn't be saved"
+                               : s->network ? "Team game saved on this computer" : "Team game saved");
     TeamSaveFree(&t);
 }
 
@@ -1177,6 +1184,8 @@ static void PlayerMain(void *arg)
                     gObjects.counts[kShieldItem]++;
                     CoopShieldPickedUp();
                 }
+            } else if (p->debugAction == 5) {
+                SplitSaveTeam();
             } else if (p->debugAction == 4) {
                 if (gObjects.counts[kShieldItem] > 0) {
                     RemoveItemFromStats(kShieldItem);
@@ -1446,7 +1455,9 @@ static void DrawRemotePlayerStatus(Split *s, SplitPlayer *p, int line, Uint32 no
         FormatRaceTime(timeText, sizeof(timeText), p->finishMs);
         snprintf(text, sizeof(text), "%s finished in %s", GetPlayerDisplayName(p->index), timeText);
     } else if (p->status == kPlayerOut) {
-        snprintf(text, sizeof(text), p->left ? "%s left the game" : "%s is out of lives", GetPlayerDisplayName(p->index));
+        if (p->left)
+            return;             // (said among the chat lines: ChatNotice)
+        snprintf(text, sizeof(text), "%s is out of lives", GetPlayerDisplayName(p->index));
     } else if (s->mode == kSplitModeCoop) {
         return;                 // playing on: their view says the rest
     } else {
@@ -1935,7 +1946,21 @@ static void ExchangeWithOtherComputers(Split *s)
         if (gone && them->status != kPlayerFinished && them->status != kPlayerOut) {
             them->status = kPlayerOut;
             them->left = true;
-            GameLog("split: %s left the game", GetPlayerDisplayName(i));
+                // the host's computer links everyone: without it, the other guests are out of
+                // reach, not gone (they play on by themselves too)
+            them->cutOff = i != 0 && NetLocalPlayer() != 0 && (NetPlayerLeft(0) || !NetIsConnected());
+            GameLog("split: %s %s", GetPlayerDisplayName(i), them->cutOff ? "is out of reach (the host left)"
+                                                                          : "left the game");
+            {       // said among the chat lines (the top of the view is for the game)
+                char notice[160];
+                if (them->cutOff)
+                    snprintf(notice, sizeof(notice), "%s is out of reach: the host linked you", GetPlayerDisplayName(i));
+                else if (i == 0 && NetLocalPlayer() != 0)
+                    snprintf(notice, sizeof(notice), "%s (the host) left the game", GetPlayerDisplayName(i));
+                else
+                    snprintf(notice, sizeof(notice), "%s left the game", GetPlayerDisplayName(i));
+                ChatNotice(notice);
+            }
             if (s->mode == kSplitModeCoop)
                 RoomSyncSetRemotePlayer(i, -1, 0);
         }

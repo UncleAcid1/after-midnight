@@ -304,6 +304,14 @@ gone (it comes back when the group does).
   saved", or "... without where Bob was" (his part didn't come in 8 seconds) or "(not on Bob's
   computer)". Continuing, the host sends the file before the game starts and each computer
   checks it.
+- **When someone leaves** an Arcade Split Screen or Ghost Race game on several computers (quits,
+  or their computer or connection goes), the others play on, and a line among the chat lines
+  says so ("Bob left the game"). The host's computer links everyone, so when the host goes the
+  guests carry on each by themselves ("Ann (the host) left the game", "Cat is out of reach: the
+  host linked you"); a save statue then saves the team's game on that computer alone ("Team game
+  saved on this computer"), with that player's place, and the group can continue it later with
+  whoever hosts. (Co-op on several computers takes turns, so there the others are asked whether
+  to go on alone or save and stop.)
 - Ghost Race games aren't saved (they're races), and multiplayer games can't be suspended.
 
 ## Testing aids
@@ -340,7 +348,7 @@ out of step, every player's folder from that run is needed to find out why.
 | `MM_DEBUG_PROFILES=Ann,Bob` | With `MM_DEBUG_SPLIT`: the players' profiles (so saves have IDs) |
 | `MM_DEBUG_SPLIT_CONTINUE=1` | With `MM_DEBUG_PROFILES`: split screen continues those players' newest Arcade Split Screen save |
 | `MM_DEBUG_NO_ROOM_SYNC=1` | Arcade Split Screen: each player's copy of a room runs on its own (to compare) |
-| `MM_DEBUG_CHEATS=1` | F6 loses a life (in a game on several computers, on the one with the turn, and the others follow); in split screen F5/F6 player 1 finishes/dies, F7/F8 player 2, F9/F10, F11/F12; with Shift, that player picks up / uses up a shield |
+| `MM_DEBUG_CHEATS=1` | F6 loses a life (in a game on several computers, on the one with the turn, and the others follow); in split screen F5/F6 player 1 finishes/dies, F7/F8 player 2, F9/F10, F11/F12; with Shift, that player picks up / uses up a shield; with Ctrl, uses a save statue |
 | `MM_OLD_MULTIPLAYER_DIALOG=1` | Multiplayer opens the old simple dialog instead of the screen |
 | `MM_DEBUG_PAD=1` | F5-F8 d-pad, F9 A, F10 B, F11 X, F12 Y (controller menus without a controller) |
 | `MM_LOBBY=<host:port>` | The lobby server for online play (instead of `Online.txt`) |
