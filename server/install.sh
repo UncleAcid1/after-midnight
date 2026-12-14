@@ -30,6 +30,10 @@ install -m 0644 "$HERE/mmhd_lobby.py" /opt/mmhd/mmhd_lobby.py
 if [ -f "$HERE/dashboard.html" ]; then
     install -m 0644 "$HERE/dashboard.html" /opt/mmhd/dashboard.html
 fi
+if [ -d "$HERE/dashboard" ]; then          # the dashboard's pictures and fonts (from the game)
+    install -d /opt/mmhd/dashboard
+    install -m 0644 "$HERE"/dashboard/* /opt/mmhd/dashboard/
+fi
 if [ -f "$HERE/mmhd_admin.py" ]; then
     install -m 0644 "$HERE/mmhd_admin.py" /opt/mmhd/mmhd_admin.py
     printf '#!/bin/sh\nexec python3 /opt/mmhd/mmhd_admin.py "$@"\n' > /usr/local/bin/mmhd-admin

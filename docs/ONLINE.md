@@ -108,8 +108,10 @@ address, country, first and last seen, visits, games played, friends (★ both w
 added them, who they played with, other profiles from the same address or computer, your
 own notes, and Disconnect / Ban / Let in / Forget (from the player book only). Everything asks "are you sure?" first.
 
-Players show with the picture they chose in the game; those without one get a little ghost
-made from their player ID (the same ID always gets the same ghost). A player's page also has
+It's dressed in the game's own art: the title screen's sky, moon and logo, the wooden dialog
+boards and the game's fonts (`server/dashboard/`, made from the game data by
+`tools/make_dashboard_assets.py`). Players show with the picture they chose in the game; those
+without one get the same default picture the game gives them (Jack, Clover, Ember or Frost). A player's page also has
 their computer (its ID, first and last seen, the other profiles on it), their level and
 mansions beaten, and their leaderboard places, with **Ban computer**, **Remove picture** (one
 that isn't fit to show) and **Remove records**. Two more panels list every **computer** the

@@ -114,6 +114,7 @@ HISTORY_POINTS = 24 * 60            # (a day of them)
 BOOK_MAX_PLAYERS = 20000            # the player book forgets the longest-unseen past this
 BOOK_SAVE_SECONDS = 30
 MODE_NAMES = {0: "Co-op", 1: "Ghost Race", 2: "Arcade"}
+ASSET_PATTERN = re.compile(r"^[a-z0-9_]{1,40}\.(png|jpg|ttf)$")
 LEADERBOARD_KEEP = 50               # records kept per board (one mansion, difficulty and way of playing)
 LEADERBOARD_SHOWN = 10              # sent per board
 RECORDS_PER_ID_10MIN = 6            # a player can't send more than this...
@@ -865,6 +866,7 @@ class Lobby:
         self.events = collections.deque(maxlen=EVENTS_KEPT)
         self.history = collections.deque(maxlen=HISTORY_POINTS)
         self.web_page = os.path.join(os.path.dirname(os.path.abspath(__file__)), "dashboard.html")
+        self.web_assets = os.path.join(os.path.dirname(os.path.abspath(__file__)), "dashboard")
 
     def event(self, kind, text, ident="", name=""):
         """Something for the dashboard's activity feed."""
@@ -1513,12 +1515,12 @@ class Lobby:
         elsewhere can't reach it through the owner's browser), and changes only with the
         dashboard's own header (which a page elsewhere can't send without asking first)."""
 
-        def answer(code, kind, body, extra=""):
+        def answer(code, kind, body, extra="", cache="no-store"):
             if isinstance(body, str):
                 body = body.encode("utf-8")
-            head = ("HTTP/1.1 %s\r\nContent-Type: %s\r\nContent-Length: %d\r\nCache-Control: no-store\r\n"
+            head = ("HTTP/1.1 %s\r\nContent-Type: %s\r\nContent-Length: %d\r\nCache-Control: %s\r\n"
                     "X-Frame-Options: DENY\r\nX-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\n"
-                    "Connection: close\r\n%s\r\n" % (code, kind, len(body), extra))
+                    "Connection: close\r\n%s\r\n" % (code, kind, len(body), cache, extra))
             writer.write(head.encode("latin-1") + body)
 
         try:
@@ -1549,8 +1551,22 @@ class Lobby:
                             "sans-serif;background:#111;color:#eee;padding:40px'>The dashboard page isn't on the "
                             "server yet. Run the <b>Update Midnight Mansion Server</b> shortcut once more.")
                 answer("200 OK", "text/html; charset=utf-8", page,
-                       "Content-Security-Policy: default-src 'none'; script-src 'unsafe-inline'; "
+                       "Content-Security-Policy: default-src 'none'; script-src 'unsafe-inline'; font-src 'self'; "
                        "style-src 'unsafe-inline'; img-src 'self' data:; connect-src 'self'\r\n")
+            elif method == "GET" and path.startswith("/assets/"):
+                    # the game's pictures and fonts for the page (server/dashboard/)
+                name = path[len("/assets/"):]
+                kinds = {"png": "image/png", "jpg": "image/jpeg", "ttf": "font/ttf"}
+                kind = kinds.get(name.rsplit(".", 1)[-1]) if ASSET_PATTERN.match(name) else None
+                try:
+                    with open(os.path.join(self.web_assets, name), "rb") as f:
+                        data = f.read() if kind else None
+                except OSError:
+                    data = None
+                if data is None:
+                    answer("404 Not Found", "text/plain", "Not found")
+                else:
+                    answer("200 OK", kind, data, cache="max-age=86400")
             elif method == "GET" and path.startswith("/api/picture/"):
                 ident = path[len("/api/picture/"):].upper()
                 pv, jpeg = self.pictures.get(ident) if ID_PATTERN.match(ident) else ("", "")

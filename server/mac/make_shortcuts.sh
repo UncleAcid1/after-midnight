@@ -250,7 +250,8 @@ echo "Copying the server files to $SERVER..."
 files=("$GAME_FOLDER/server/mmhd_lobby.py" "$GAME_FOLDER/server/install.sh")
 [ -f "$GAME_FOLDER/server/mmhd_admin.py" ] && files+=("$GAME_FOLDER/server/mmhd_admin.py")
 [ -f "$GAME_FOLDER/server/dashboard.html" ] && files+=("$GAME_FOLDER/server/dashboard.html")
-if ! scp -i "$KEY" -o ConnectTimeout=15 "${files[@]}" "$SERVER": ; then
+[ -d "$GAME_FOLDER/server/dashboard" ] && files+=("$GAME_FOLDER/server/dashboard")
+if ! scp -r -i "$KEY" -o ConnectTimeout=15 "${files[@]}" "$SERVER": ; then
     echo
     echo "Couldn't copy them. Is this Mac online? Is the server running in the Oracle console?"
     finish
