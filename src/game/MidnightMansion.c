@@ -1391,7 +1391,8 @@ void RunAnimation(void)
 /*  Testing aid: MM_DEBUG_TOUR=<n> takes the hero to a neighbouring room every n game frames,
     wandering the whole mansion (with random keys, a quick test of every room's set-up). The way
     is picked from the frame counter, so in a game on several computers (where each sets it) every
-    computer goes the same way at the same frame. */
+    computer goes the same way at the same frame. Arcade Split Screen on several computers: each
+    computer's own player tours by themselves (not on one computer's split screen). */
 static void DebugTourStep(void)
 {
     static long every = -1;
@@ -1423,7 +1424,7 @@ static void DebugTourStep(void)
             }
         }
     }
-    if (every <= 0 || gNumFrames % every != 0 || SplitScreenActive() || GetHeroSprite() == NULL ||
+    if (every <= 0 || gNumFrames % every != 0 || (SplitScreenActive() && !NetArcadeActive()) || GetHeroSprite() == NULL ||
         HERO(GetHeroSprite())->isDead || HERO(GetHeroSprite())->platformP != NULL ||
         GetHeroSprite()->parentSpriteLayerP != gHeroSpriteLayerP || gGameOver || gEndGame || gBeatTheMansion)
         return;         // (never off a platform: as leaving a room by walking, MoveProcSupport.c)

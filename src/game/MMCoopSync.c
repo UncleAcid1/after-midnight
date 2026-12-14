@@ -146,6 +146,61 @@ static void PutDelta(int op, int index, long delta)
 
 /// Once a frame on several computers (after this computer's game ran; playing once it has
 /// started): what changed here goes out.
+/// Order-free fingerprint of a list (the computers may have added the same things in another order).
+static Uint32 SetHash(const long *longs, const short *shorts, long count)
+{
+    Uint32 h = 0, x;
+    long i;
+
+    for (i = 0; i < count; i++) {
+        x = (Uint32)(longs != NULL ? longs[i] : shorts[i]) * 2654435761u;
+        x ^= x >> 15;
+        h += x * 2246822519u;
+    }
+    return h;
+}
+
+/*  Testing aid: MM_DEBUG_TEAM_LOG=<file> writes the team's game every second (score, secrets,
+    items, what's collected and done, the rooms explored), to compare the computers' files: once
+    nobody is playing and the last messages have arrived, their last lines should be the same.
+    (The test version writes team.txt next to frames.txt.) */
+static void LogTeamState(void)
+{
+    static FILE *log = NULL;
+    static Boolean tried = false;
+    static Uint32 last = 0;
+    extern long gObjectArray[], gNextFreeObjectIndex, gDoOnceArray[], gNextDoOnceIndex;
+    extern short gRoomArray[], gNextRoomArrayIndex;
+
+    if (!tried) {
+        const char *path = getenv("MM_DEBUG_TEAM_LOG");
+        char derived[1100];
+        tried = true;
+        if (path == NULL && getenv("MM_DEBUG_NET_LOG") != NULL) {
+            snprintf(derived, sizeof(derived), "%s", getenv("MM_DEBUG_NET_LOG"));
+            if (strrchr(derived, '/') != NULL)
+                snprintf(strrchr(derived, '/') + 1, sizeof(derived) - (size_t)(strrchr(derived, '/') + 1 - derived),
+                         "team.txt");
+            else
+                snprintf(derived, sizeof(derived), "team.txt");
+            path = derived;
+        }
+        if (path != NULL && path[0])
+            log = fopen(path, "w");
+    }
+    if (log == NULL || SDL_GetTicks() - last < 1000)
+        return;
+    last = SDL_GetTicks();
+    fprintf(log, "%u score %ld secrets %d items %d,%d,%d,%d,%d,%d,%d lantern %d backpack %d objects %ld/%08x "
+            "done %ld/%08x rooms %d/%08x\n", (unsigned)last, (long)gScore, (int)gNumSecretsFound,
+            gObjects.counts[0], gObjects.counts[1], gObjects.counts[2], gObjects.counts[3], gObjects.counts[4],
+            gObjects.counts[5], gObjects.counts[6], (int)gObjects.hasLantern, (int)gObjects.hasBackpack,
+            gNextFreeObjectIndex, (unsigned)SetHash(gObjectArray, NULL, gNextFreeObjectIndex),
+            gNextDoOnceIndex, (unsigned)SetHash(gDoOnceArray, NULL, gNextDoOnceIndex),
+            (int)gNextRoomArrayIndex, (unsigned)SetHash(NULL, gRoomArray, gNextRoomArrayIndex));
+    fflush(log);
+}
+
 void CoopSyncNetFrame(Boolean playing)
 {
     int i;
@@ -172,6 +227,7 @@ void CoopSyncNetFrame(Boolean playing)
     if (gTeamNet.outLen > 0)
         NetSendTeamOps(gTeamNet.out, gTeamNet.outLen);
     gTeamNet.outLen = 0;
+    LogTeamState();
 }
 
 /// What another computer's player did: done here too.
