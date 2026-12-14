@@ -8,6 +8,9 @@
  * buttons); clicking one, Return or Cross chooses it. The difficulty (Easy, Normal, Hard) is
  * for the game's own mansions, as on the title screen's mansion map. Drawn with the Players &
  * Friends screen's kit (MMUIKit.inc), in design coordinates (1280x960).
+ *
+ * The title screen's Custom Mansions uses it too, with the custom mansions alone
+ * (kMansionChooserCustomOnly).
  */
 
 #include "MMGame.h"
@@ -101,6 +104,12 @@ static Item *AddItem(int section, int index, const char *title)
     return it;
 }
 
+/// The title screen's Custom Mansions: the custom mansions alone, no difficulty.
+static Boolean CustomOnly(void)
+{
+    return gCH.saveMode == kMansionChooserCustomOnly;
+}
+
 static void Gather(void)
 {
     static char customs[kMaxCustom][256];
@@ -132,7 +141,7 @@ static void Gather(void)
         snprintf(it->picture, sizeof(it->picture), "%s", pic != NULL ? pic : "");
     }
         // the game's own
-    for (i = 0; i <= 10; i++) {
+    for (i = 0; i <= 10 && !CustomOnly(); i++) {
         const char *pic;
         Item *it;
         SWCopyPascalStringToCString(GetMansionNameFromIndex((short)i), text);
@@ -156,8 +165,9 @@ static void Gather(void)
         for (c = it->title; *c; c++)        // ("Echo_Keep_HD": Echo Keep HD)
             if (*c == '_')
                 *c = ' ';
-        snprintf(it->line2, sizeof(it->line2), "Custom mansion");
         it->beaten = HasPlayerBeatenCustomMansion(customs[i]);
+        snprintf(it->line2, sizeof(it->line2), "%s", CustomOnly() ? (it->beaten ? "Beaten!" : "Not beaten yet")
+                                                                  : "Custom mansion");
         pic = MansionPicturePath(customs[i]);
         snprintf(it->picture, sizeof(it->picture), "%s", pic != NULL ? pic : "");
     }
@@ -402,24 +412,48 @@ static void ChooserPostDraw(SpriteWorldPtr w)
     glTranslatef(640, 480, 0);
     glScalef(0.96f + 0.04f * alpha, 0.96f + 0.04f * alpha, 1);
     glTranslatef(-640, -480, 0);
-    DrawFrame("Choose a Mansion", alpha);
+    DrawFrame(CustomOnly() ? "Custom Mansions" : "Choose a Mansion", alpha);
     Button(kIDBack, R(116, 96, 206, 134), "Back", kStyleGray, true, alpha, 16);
     for (i = 0; i < gCH.numItems; i++)
         customs += gCH.items[i].section == kSectionCustom;
-    if (gCH.numSaves > 0)
+    if (CustomOnly()) {
+        int beaten = 0;
+        for (i = 0; i < gCH.numItems; i++)
+            beaten += gCH.items[i].beaten;
+        snprintf(text, sizeof(text), "%d custom mansions  -  %d beaten", customs, beaten);
+    } else if (gCH.numSaves > 0)
         snprintf(text, sizeof(text), "%d saved together  -  11 mansions  -  %d custom", gCH.numSaves, customs);
     else
         snprintf(text, sizeof(text), "11 mansions  -  %d custom", customs);
     Text(15, text, kView.x0, 228, 0, Alpha(kLilac, alpha));
-    DrawDifficulty(alpha);
+    if (!CustomOnly())
+        DrawDifficulty(alpha);
     DrawList(w, alpha);
-    DrawFooter("Click a mansion  -  scroll to see more  -  R: its online records  -  Esc goes back",
+    if (gCH.numItems == 0) {
+        TextAt(gUI.titleFont, 32, "No custom mansions yet", 640, 500, 1, Alpha(kInk, alpha), 0, 0);
 #ifdef MM_PS3
-               "Cross: choose    Circle: back    Triangle: difficulty    Square: online records    L1/R1: page",
+        Paragraph(18, "Put them in a folder named \"Midnight Mansion HD Custom Mansions\" at the top of a USB "
+                  "flash drive.", 640, 546, 760, 26, Alpha(kInkSoft, alpha));
 #else
-               "A: choose    B: back    Y: difficulty    X: online records    LB/RB: page",
+        Paragraph(18, "Put them in the Custom Mansions folder.", 640, 546, 760, 26, Alpha(kInkSoft, alpha));
 #endif
-               alpha);
+    }
+    if (CustomOnly())
+        DrawFooter("Click a mansion to play it  -  scroll to see more  -  R: its online records  -  Esc goes back",
+#ifdef MM_PS3
+                   "Cross: play    Circle: back    Square: online records    L1/R1: page",
+#else
+                   "A: play    B: back    X: online records    LB/RB: page",
+#endif
+                   alpha);
+    else
+        DrawFooter("Click a mansion  -  scroll to see more  -  R: its online records  -  Esc goes back",
+#ifdef MM_PS3
+                   "Cross: choose    Circle: back    Triangle: difficulty    Square: online records    L1/R1: page",
+#else
+                   "A: choose    B: back    Y: difficulty    X: online records    LB/RB: page",
+#endif
+                   alpha);
     glPopMatrix();
     toastT = Since(gCH.toastAt);
     if (gCH.toast[0] && toastT < 3.2f) {
@@ -586,7 +620,7 @@ static void HandleInput(void)
         float page = (kView.y1 - kView.y0) * 0.85f;
         gCH.scrollTarget = Clamp(gCH.scrollTarget + (presses & kPadPageDown ? page : -page), 0, MaxScroll());
     }
-    if (presses & kPadAlt2) {
+    if ((presses & kPadAlt2) && !CustomOnly()) {
         gCH.difficulty = (gCH.difficulty + 1) % 3;
         MMPlaySound(0x0b, 8, 1);
     }

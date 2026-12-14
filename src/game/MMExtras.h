@@ -695,6 +695,7 @@ typedef struct MansionChoice {
     char    custom[256];        ///< kChoseCustom: its name
     MultiSaveInfo save;         ///< kChoseSave
 } MansionChoice;
+#define kMansionChooserCustomOnly (-2)  ///< (saveMode: the title screen's Custom Mansions)
 Boolean RunMansionChooser(int saveMode, MansionChoice *choice);
 
 #endif

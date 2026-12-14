@@ -13,7 +13,7 @@ bottom corner.
 | Button | What it does |
 |---|---|
 | Multiplayer | The multiplayer screen (below): relay co-op, split screen co-op, races; on one computer or two |
-| Custom Mansions | The mansions in `Game Data Extras/Custom Mansions` plus the player's own custom mansions folder (a star marks beaten ones) |
+| Custom Mansions | The mansions in `Game Data Extras/Custom Mansions` plus the player's own custom mansions folder, as cards with a picture of each one's first room (a gold star marks beaten ones; R / Square-X shows its online records), in the style of Choose a Mansion |
 | Random Mansion | Dice roll through the same list, lands on one (R / X rolls again) |
 | Trophy Room | The current player's lifetime stats |
 

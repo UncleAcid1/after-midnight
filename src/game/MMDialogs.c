@@ -1450,21 +1450,15 @@ int MMOpenCustomMansionNamed(const char *name)
     return err;
 }
 
-/// Lets the player pick a custom mansion (bundled or their own) and opens it. Returns 0 if opened.
+/// Lets the player pick a custom mansion (bundled or their own) and opens it: cards with a
+/// picture of each one's first room (MMMansionChooser.c). Returns 0 if opened.
 int MMDoOpenMansionDialog(void)
 {
-    ListItem *items;
-    int count, selected = 0, err = -1;
+    MansionChoice choice;
 
-    items = AllocListItems();
-    if (items == NULL)
+    if (!RunMansionChooser(kMansionChooserCustomOnly, &choice) || choice.kind != kChoseCustom)
         return -1;
-    count = GatherCustomMansions(items);
-    if (RunListDialog("Custom Mansions", items, count, &selected, false,
-                      "(No custom mansions yet. Put them in the Custom Mansions folder.)") == kListChosen)
-        err = OpenCustomMansionItem(&items[selected]);
-    free(items);
-    return err;
+    return MMOpenCustomMansionNamed(choice.custom);
 }
 
 /// "Random Mansion": dice roll, names flicker past and slow down, and the one it lands on
