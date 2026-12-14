@@ -733,7 +733,7 @@ void MultiplayerDrawPlayArea(SpriteWorldPtr w)
     short width = w->visScrollRect.right - w->visScrollRect.left;
     short height = w->visScrollRect.bottom - w->visScrollRect.top;
 
-    if (!IsRelayGame() || gCurrentGameMode != kPlayingGameMode || gBeatTheMansion || gGameOver)
+    if (!IsRelayGame() || gCurrentGameMode != kPlayingGameMode || gBeatTheMansion || gGameOver || gTakingMapPicture)
         return;
     if (turnP != NULL && turnIsLarge != gExtras.largeText) {        // "Larger text" changed
         SWDisposeSprite(&turnP);

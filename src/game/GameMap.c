@@ -92,6 +92,7 @@ static Boolean SharedMap(void)
     #define kMaxSharedMapPictures   64
 #endif
 static Uint32 gMapPictureAge[kMapCacheSize], gMapPictureClock = 0;
+Boolean gTakingMapPicture = false;     ///< (no turn banner or notices in the picture)
 
 void SetUpInGameMapScreen(void)
 {
@@ -683,7 +684,9 @@ void UpdateCurRoomPreviewInMapCache(SpritePtr heroP, short levelNumber)
     callBack = gSpriteWorldP->postEraseCallBack;
     SWSetPostEraseCallBack(gSpriteWorldP, NULL);
     SWSetTileLayersVisible(gSpriteWorldP, 0, 6, true);
+    gTakingMapPicture = true;
     SWUpdateSpriteWorld(gSpriteWorldP, false);
+    gTakingMapPicture = false;
     AddCurrentRoomToMapCache(levelNumber);
     SWSetSpriteWorldAutoScaling(gSpriteWorldP, true);
     SWSetTileLayersVisible(gSpriteWorldP, 0, 5, false);
@@ -833,7 +836,9 @@ static void TakeSharedRoomPicture(short levelNumber)
     callBack = gSpriteWorldP->postEraseCallBack;
     SWSetPostEraseCallBack(gSpriteWorldP, NULL);
     SWSetTileLayersVisible(gSpriteWorldP, 0, 6, true);
+    gTakingMapPicture = true;
     SWUpdateSpriteWorld(gSpriteWorldP, false);
+    gTakingMapPicture = false;
     AddCurrentRoomToMapCache(levelNumber);
     SWSetSpriteWorldAutoScaling(gSpriteWorldP, true);
     SWSetTileLayersVisible(gSpriteWorldP, 0, 5, false);
