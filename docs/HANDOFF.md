@@ -11,6 +11,15 @@ session below). All of it is pushed. The owner's priority is **Arcade Split Scre
 
 Done, newest first (all pushed on `claude/sweet-bell-85o86u`):
 
+- **Online accounts by computer ID** (`Accounts` in `server/mmhd_lobby.py`, `accounts.json`):
+  a friend code belongs to the first computer that used it (others are refused, older games
+  told to update); Get a New ID sends `"forget"` with the old ID (kept in `Machine ID.txt` until
+  welcomed) and the account is erased; "Use My Old Computer's ID" (`OnlineUseMachineID`) for a
+  move; mmhd-admin's 5 Computers list (F forget, B ban), `computers`/`forget`/`ban-computer`,
+  bans by computer. Tested with a local lobby and two game homes: refusal shown on Players &
+  Friends, the move by typing the old ID, Get a New ID erasing the old account, restart
+  persistence, bans. Known gap: a friend code that was never used from 1.2 can be claimed first
+  by whoever types it (the owner can `forget` that computer).
 - **The computer's ID** (`OnlineMachineID` / `OnlineNewMachineID` in `MMOnline.c`): random
   `XXXX-XXXX-XXXX` (0-9, A-Z), made once, kept in `Machine ID.txt` (PS3: the save folder, since
   `SDL_GetPrefPath` is the Saves folder there). Both hellos send `"machine"` (protocol stays 1).
@@ -205,8 +214,7 @@ Newest first. Commits on `claude/sharp-pasteur-at2grn`:
 6. Untested handoff items below, then the old plan (leaving mid-game, hardening, custom mansion
    browser, speed).
 
-(Items 1-5 and most of 6 are done; what's left: accounts remembered by the computer's ID, speed,
-Windows, RPCS3 checks.)
+(Items 1-6 are done; what's left: speed, Windows, RPCS3 checks.)
 
 ## For the owner (Thom), when this is released
 

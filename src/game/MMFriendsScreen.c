@@ -39,7 +39,7 @@ enum { kTabFriends, kTabPlayed };
 enum {
     kIDClose = 1, kIDTabFriends, kIDTabPlayed, kIDChangePicture, kIDRemovePicture, kIDCopyCode, kIDPagePrev,
     kIDPageNext, kIDAddByCode, kIDConfirmYes, kIDConfirmNo, kIDBack, kIDLookAgain, kIDRotate, kIDSave,
-    kIDZoomIn, kIDZoomOut, kIDCropArea, kIDSlider, kIDUseOldCode, kIDMachineID,
+    kIDZoomIn, kIDZoomOut, kIDCropArea, kIDSlider, kIDUseOldCode, kIDMachineID, kIDUseOtherMachineID,
     kIDCardButton = 0x100, kIDCardRemove = 0x200, kIDPhoto = 0x300, kIDDropZone = 0x400
 };
 #define KIND(id)    ((id) & 0xff00)
@@ -550,9 +550,13 @@ static void DrawFriendsPage(float alpha)
         Text(17, label, 813, 813, 1, Alpha(kInk, alpha));
         Button(kIDPageNext, R(890, 786, 940, 826), ">", kStyleGold, gFS.gridPage < pages - 1, alpha, 22);
     }
-    if (OnlineFailed())
-        TextAt(gUI.font, 13, OnlineError()[0] ? OnlineError() : "Can't reach the lobby.", 1136, 820, 2,
-               Alpha(Hex(0xb03a2e), alpha), 0, pages > 1 ? 220 : 640);
+    if (OnlineFailed()) {
+        const char *why = OnlineError()[0] ? OnlineError() : "Can't reach the lobby.";
+        if (pages <= 1 && TextWidth(gUI.font, 14, why) > 640)     // (a long one on two lines)
+            Paragraph(14, why, 813, 800, 640, 19, Alpha(Hex(0xb03a2e), alpha));
+        else
+            TextAt(gUI.font, 13, why, 1136, 820, 2, Alpha(Hex(0xb03a2e), alpha), 0, pages > 1 ? 220 : 640);
+    }
     DrawFooter("Click a button  -  Esc closes",
 #ifdef MM_PS3
                "Cross: choose    Circle: back    Triangle: tab    Square: picture    L1/R1: pages",
@@ -564,21 +568,27 @@ static void DrawFriendsPage(float alpha)
 
 static void DrawConfirmMachineID(float alpha, float t)
 {
-    Rect card = Offset(R(350, 300, 930, 660), 0, (1 - t) * 20);
+    Rect card = Offset(R(330, 236, 950, 736), 0, (1 - t) * 20);
     float a = alpha * t, y = card.y0;
 
     Shadow(card, 22, a * 0.7f);
     Card(card, 18, 3, Alpha(Hex(0xc99a3e), a), Alpha(kParchTop, a), Alpha(kParchBottom, a));
-    TextAt(gUI.font, 26, "This computer's ID", 640, y + 50, 1, Alpha(kInk, a), 0, 520);
-    TextAt(gUI.font, 30, OnlineMachineID(), 640, y + 98, 1, Alpha(Hex(0x4a2f6e), a), 0, 520);
-    Paragraph(15, "The online lobby knows this computer by this ID, the same for every profile on it. "
-                  "Only the lobby's owner sees it; other players never do.",
-              640, y + 136, 500, 20, Alpha(kInkSoft, a));
-    Paragraph(16, "Warning: with a new ID the lobby no longer knows this computer, and the account it "
-                  "remembers for it is erased. Your friend codes and saves on this computer stay.",
-              640, y + 204, 500, 21, Alpha(Hex(0xb03a2e), a));
-    Button(kIDConfirmYes, R(380, y + 290, 630, y + 340), "Get a New ID", kStyleRed, true, a, 19);
-    Button(kIDConfirmNo, R(650, y + 290, 900, y + 340), "Keep This ID", kStyleGray, true, a, 19);
+    TextAt(gUI.font, 26, "This computer's ID", 640, y + 50, 1, Alpha(kInk, a), 0, 560);
+    TextAt(gUI.font, 30, OnlineMachineID(), 640, y + 98, 1, Alpha(Hex(0x4a2f6e), a), 0, 560);
+    Paragraph(15, "The online lobby keeps an account for this computer under this ID: every profile "
+                  "on it, and their friend codes, which only this computer can use online. Only the "
+                  "lobby's owner sees the ID; other players never do.",
+              640, y + 136, 540, 20, Alpha(kInkSoft, a));
+    Paragraph(16, "Warning: with a new ID the lobby no longer knows this computer, and its account "
+                  "there is erased. Your friend codes and saves on this computer stay.",
+              640, y + 226, 540, 21, Alpha(Hex(0xb03a2e), a));
+    Paragraph(15, "Moved computers? Use your old computer's ID here (it's under This computer's ID "
+                  "there), and both share one account.",
+              640, y + 314, 540, 20, Alpha(kInkSoft, a));
+    Button(kIDConfirmYes, R(360, y + 372, 630, y + 422), "Get a New ID", kStyleRed, true, a, 19);
+    Button(kIDUseOtherMachineID, R(650, y + 372, 920, y + 422), "Use My Old Computer's ID", kStyleBlue,
+           true, a, 16);
+    Button(kIDConfirmNo, R(505, y + 434, 775, y + 480), "Keep This ID", kStyleGray, true, a, 18);
 }
 
 static void DrawConfirm(float alpha)
@@ -1198,6 +1208,25 @@ static void Activate(int id)
         return;
     MMPlaySound(0x0b, 8, 1);
     if (gFS.confirmIndex >= 0) {
+        if (id == kIDUseOtherMachineID) {
+            text[0] = 0;
+            gFS.confirmIndex = -1;
+            gUI.focus = 0;
+            if (AskText("Your old computer's ID (like 7K2Q-X90B-MM4Z):", text, 20)) {
+                char was[16];
+                snprintf(was, sizeof(was), "%s", OnlineMachineID());
+                if (!OnlineUseMachineID(text))
+                    Toast("That isn't a computer ID: it's 12 letters and digits");
+                else if (strcmp(was, OnlineMachineID()) == 0)
+                    Toast("That's already this computer's ID");
+                else {
+                    Toast("Done! This computer now shares your old computer's account");
+                    OnlineDisconnect();
+                    OnlineBrowse(true);
+                }
+            }
+            return;
+        }
         if (id == kIDConfirmYes && gFS.confirmIndex == kConfirmMachineID) {
             snprintf(text, sizeof(text), "This computer's new ID is %s", OnlineNewMachineID());
             OnlineDisconnect();             // (the lobby hears the new ID)
@@ -1285,7 +1314,7 @@ static void Activate(int id)
                 else if (strcmp(norm, myID) == 0)
                     Toast("That's already your code on this computer");
                 else if (OnlineSetProfileID(profile, norm)) {
-                    Toast("Done! For your team saves, copy the Multiplayer Saves folder too");
+                    Toast("Done! Online, also use your old computer's ID (This computer's ID)");
                     OnlineDisconnect();         // (the lobby hears the new code)
                     OnlineBrowse(true);
                 }

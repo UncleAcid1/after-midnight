@@ -308,6 +308,7 @@ const char *OnlineProfileID(const char *profile)
 // sends the same one in its hello; the lobby uses it to know the computer again.
 
 static char gMachineID[16];
+static char gMachineForget[16];         ///< the ID it had before, for the lobby to erase ("" none)
 
 static Boolean IsMachineID(const char *s)
 {
@@ -367,6 +368,8 @@ static void SaveMachineID(void)
         return;
     fputs("# Midnight Mansion HD: this computer's ID for the online lobby (random, made once)\n", file);
     fprintf(file, "%s\n", gMachineID);
+    if (gMachineForget[0])          // (until the lobby has heard it)
+        fprintf(file, "forget\t%s\n", gMachineForget);
     fclose(file);
 }
 
@@ -385,10 +388,10 @@ const char *OnlineMachineID(void)
             len = strlen(line);
             while (len > 0 && (line[len - 1] == '\n' || line[len - 1] == '\r' || line[len - 1] == ' '))
                 line[--len] = 0;
-            if (IsMachineID(line)) {
+            if (gMachineID[0] == 0 && IsMachineID(line))
                 snprintf(gMachineID, sizeof(gMachineID), "%s", line);
-                break;
-            }
+            else if (strncmp(line, "forget\t", 7) == 0 && IsMachineID(line + 7))
+                snprintf(gMachineForget, sizeof(gMachineForget), "%s", line + 7);
         }
         fclose(file);
     }
@@ -399,7 +402,8 @@ const char *OnlineMachineID(void)
     return gMachineID;
 }
 
-/// Gives this computer a new ID: the lobby then sees it as a computer it has never met.
+/// Gives this computer a new ID: the lobby then sees it as a computer it has never met, and
+/// erases the account it kept for the old one (the next hello says which).
 const char *OnlineNewMachineID(void)
 {
     char old[16];
@@ -408,8 +412,69 @@ const char *OnlineNewMachineID(void)
     do
         MakeNewMachineID(gMachineID);
     while (strcmp(gMachineID, old) == 0);
+    if (gMachineForget[0] == 0)     // (a switch the lobby hasn't heard yet: it erases the first)
+        snprintf(gMachineForget, sizeof(gMachineForget), "%s", old);
     SaveMachineID();
     return gMachineID;
+}
+
+/// Makes this computer use another one's ID (typed like "7K2Q-X90B-MM4Z"; spaces and dashes
+/// are optional), so both share the lobby's account: for someone who moved computers. False
+/// if it isn't an ID.
+Boolean OnlineUseMachineID(const char *typed)
+{
+    char id[16], old[16];
+    int i, n = 0;
+
+    for (i = 0; typed[i] && n < 12; i++) {
+        char ch = typed[i];
+        if (ch == ' ' || ch == '-')
+            continue;
+        if (ch >= 'a' && ch <= 'z')
+            ch = (char)(ch - 'a' + 'A');
+        if (!((ch >= '0' && ch <= '9') || (ch >= 'A' && ch <= 'Z')))
+            return false;
+        id[n + n / 4] = ch;
+        if (++n % 4 == 0 && n < 12)
+            id[n + n / 4 - 1] = '-';
+    }
+    for (; typed[i] == ' ' || typed[i] == '-'; i++)
+        ;
+    if (n != 12 || typed[i] != 0)
+        return false;
+    id[14] = 0;
+    snprintf(old, sizeof(old), "%s", OnlineMachineID());
+    if (strcmp(id, old) == 0)
+        return true;
+    snprintf(gMachineID, sizeof(gMachineID), "%s", id);
+    if (gMachineForget[0] == 0)
+        snprintf(gMachineForget, sizeof(gMachineForget), "%s", old);
+    if (strcmp(gMachineForget, gMachineID) == 0)    // (back to the one it was erasing)
+        gMachineForget[0] = 0;
+    SaveMachineID();
+    return true;
+}
+
+/// The hello's computer fields: ,"machine":"..." and, after a switch, ,"forget":"<the old ID>".
+static const char *MachineHelloFields(void)
+{
+    static char fields[80];
+
+    OnlineMachineID();
+    if (gMachineForget[0])
+        snprintf(fields, sizeof(fields), ",\"machine\":\"%s\",\"forget\":\"%s\"", gMachineID, gMachineForget);
+    else
+        snprintf(fields, sizeof(fields), ",\"machine\":\"%s\"", gMachineID);
+    return fields;
+}
+
+/// The lobby welcomed this computer: it has erased the old ID's account, if there was one.
+static void MachineWelcomed(void)
+{
+    if (gMachineForget[0]) {
+        gMachineForget[0] = 0;
+        SaveMachineID();
+    }
 }
 
 /// The signed-in player's name and ID.
@@ -865,8 +930,8 @@ static void SendHelloToLobby(void)
 
         // (with the player's card: their level and mansions beaten, for their friends to see)
     JQuote(name, sizeof(name), CurrentProfileName());
-    snprintf(line, sizeof(line), "{\"op\":\"hello\",\"proto\":%d,\"id\":\"%s\",\"name\":%s,\"machine\":\"%s\","
-             "\"card\":{\"level\":%d,\"beaten\":%ld}}\n", kLobbyProto, OnlineMyID(), name, OnlineMachineID(),
+    snprintf(line, sizeof(line), "{\"op\":\"hello\",\"proto\":%d,\"id\":\"%s\",\"name\":%s%s,"
+             "\"card\":{\"level\":%d,\"beaten\":%ld}}\n", kLobbyProto, OnlineMyID(), name, MachineHelloFields(),
              stats != NULL ? PlayerLevel(stats) : 1, stats != NULL ? stats->mansionsBeaten : 0L);
     LobbySend(line);
 }
@@ -953,6 +1018,7 @@ static void HandleLobbyMessage(const char *line)
         snprintf(gLobby.motd, sizeof(gLobby.motd), "%s", JStr(&doc, root, "motd"));
         gLobby.pictures = JNum(&doc, root, "pictures") != 0;    // (older lobbies: none)
         PicturesLobbyWelcome(gLobby.pictures);
+        MachineWelcomed();
     } else if (strcmp(op, "picture") == 0) {
         PicturesReceived(JStr(&doc, root, "id"), JStr(&doc, root, "pv"), JStr(&doc, root, "jpeg"));
     } else if (strcmp(op, "picture_saved") == 0) {
@@ -1332,8 +1398,8 @@ static Boolean LobbyRequest(const char *line, const char *answer, char *out, siz
         return false;
     }
     JQuote(name, sizeof(name), CurrentProfileName());
-    snprintf(hello, sizeof(hello), "{\"op\":\"hello\",\"proto\":%d,\"id\":\"%s\",\"name\":%s,\"machine\":\"%s\"}\n",
-             kLobbyProto, OnlineMyID(), name, OnlineMachineID());
+    snprintf(hello, sizeof(hello), "{\"op\":\"hello\",\"proto\":%d,\"id\":\"%s\",\"name\":%s%s}\n",
+             kLobbyProto, OnlineMyID(), name, MachineHelloFields());
     if (send(sock, hello, strlen(hello), 0) < 0 || send(sock, line, strlen(line), 0) < 0) {
         close(sock);
         snprintf(why, whySize, "Lost the connection to the lobby server.");

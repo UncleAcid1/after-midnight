@@ -117,6 +117,13 @@ VPN_LISTS_REFRESH_SECONDS = 24 * 60 * 60
 LOOKUP_URL = "http://ip-api.com/json/%s?fields=status,countryCode,proxy,hosting"
 LOOKUPS_PER_MINUTE = 40             # ip-api.com's free service allows 45
 LOOKUP_CACHE_SECONDS = 24 * 60 * 60
+ACCOUNTS_MAX = 200000               # computers remembered (the longest unseen are forgotten first)
+ACCOUNT_PROFILES_MAX = 24           # friend codes one computer can hold
+ACCOUNT_FORGOTTEN_DAYS = 365        # a computer unseen this long lets its friend codes go
+NEW_ACCOUNTS_PER_IP_HOUR = 10       # computers one address can introduce in an hour
+TAKEN_MESSAGE = ("This friend code belongs to another computer. Moved computers? In Players & Friends, "
+                 "under This computer's ID, use your old computer's ID.")
+UPDATE_MESSAGE = "This friend code is kept for the computer it was first used on: update the game to use it."
 VPN_MESSAGE = "Playing through a VPN or proxy isn't allowed on this server. Turn it off and try again."
 BANNED_MESSAGE = "You're banned from this server."
 
@@ -303,9 +310,10 @@ class Store:
             log.warning("couldn't save %s: %s", path, e)
 
     @staticmethod
-    def find(entries, ip, ident):
+    def find(entries, ip, ident, machine=None):
         for entry in entries:
-            if (ip and entry.get("ip") == ip) or (ident and entry.get("id") == ident):
+            if (ip and entry.get("ip") == ip) or (ident and entry.get("id") == ident) or \
+                    (machine and entry.get("machine") == machine):
                 return entry
         return None
 
@@ -505,6 +513,117 @@ class Game:
         }
 
 
+class Accounts:
+    """What the server remembers about each computer (accounts.json in the state folder), by the
+    computer's own random ID from the hello ("machine"; only the server's owner ever sees it):
+    when it was first and last seen, how often it came, and the profiles played on it. A friend
+    code (player ID) belongs to the first computer that used it, so nobody else can play as that
+    player, change their picture or send records under their name. A computer that gets a new ID
+    names its old one ("forget"), and that account is erased; one that moved can use its old
+    computer's ID. The server's owner can forget a computer (mmhd-admin), letting its codes go."""
+
+    def __init__(self, folder):
+        self.path = os.path.join(folder, "accounts.json")
+        self.accounts = {}          # machine -> {"first", "last", "visits", "ip", "country", "profiles": {id: name}}
+        self.owner = {}             # player ID -> machine
+        self.new_by_ip = collections.defaultdict(collections.deque)
+        self.dirty_since = None
+        try:
+            with open(self.path, encoding="utf-8") as f:
+                data = json.load(f)
+            if isinstance(data, dict):
+                for machine, a in data.items():
+                    if MACHINE_PATTERN.match(machine) and isinstance(a, dict) and isinstance(a.get("profiles"), dict):
+                        a["profiles"] = {k: str(v)[:40] for k, v in a["profiles"].items() if ID_PATTERN.match(k)}
+                        self.accounts[machine] = a
+        except (OSError, ValueError):
+            pass
+        for machine, a in self.accounts.items():
+            for ident in a["profiles"]:
+                self.owner[ident] = machine
+
+    def save(self):
+        try:
+            with open(self.path + ".tmp", "w", encoding="utf-8") as f:
+                json.dump(self.accounts, f, separators=(",", ":"))
+            os.replace(self.path + ".tmp", self.path)
+            self.dirty_since = None
+        except OSError as e:
+            log.warning("couldn't save %s: %s", self.path, e)
+
+    def touched(self, now):
+        """Saves every minute or so while only times and counts change."""
+        if self.dirty_since is None:
+            self.dirty_since = now
+        elif now - self.dirty_since > 60:
+            self.save()
+
+    def forget(self, machine):
+        """Erases a computer's account (its friend codes are free again). True if there was one."""
+        a = self.accounts.pop(machine, None)
+        if a is None:
+            return False
+        for ident in a["profiles"]:
+            if self.owner.get(ident) == machine:
+                del self.owner[ident]
+        self.save()
+        log.info("account %s forgotten (%s)", machine, ", ".join(a["profiles"].values()) or "no profiles")
+        return True
+
+    def hello(self, client, forget):
+        """Notes the computer and its profile. Returns why it can't play (a message), or None."""
+        now = time.time()
+        if client.machine and isinstance(forget, str) and MACHINE_PATTERN.match(forget) and forget != client.machine:
+            self.forget(forget)
+        ident, machine = client.id, client.machine
+        holder = self.owner.get(ident) if ident else None
+        if holder is not None and holder != machine:
+            other = self.accounts.get(holder)
+            if other is not None and now - other.get("last", 0) < ACCOUNT_FORGOTTEN_DAYS * 86400:
+                return TAKEN_MESSAGE if machine else UPDATE_MESSAGE
+            if other is not None:           # (unseen for a year: the code is free)
+                other["profiles"].pop(ident, None)
+            del self.owner[ident]
+            holder = None
+        if not machine:
+            return None                     # (an older game: nothing to remember it by)
+        a = self.accounts.get(machine)
+        if a is None:
+            times = self.new_by_ip[client.ip]
+            while times and now - times[0] > 3600:
+                times.popleft()
+            if len(times) >= NEW_ACCOUNTS_PER_IP_HOUR:
+                return None                 # (plays, but isn't remembered)
+            times.append(now)
+            if len(self.accounts) >= ACCOUNTS_MAX:
+                self.forget(min(self.accounts, key=lambda m: self.accounts[m].get("last", 0)))
+            a = self.accounts[machine] = {"first": int(now), "last": int(now), "visits": 0, "profiles": {}}
+            self.dirty_since = 0            # (saved below)
+        a["last"] = int(now)
+        a["visits"] = a.get("visits", 0) + 1
+        a["ip"] = client.ip
+        a["country"] = client.country
+        if ident and (ident in a["profiles"] or len(a["profiles"]) < ACCOUNT_PROFILES_MAX):
+            if a["profiles"].get(ident) != client.name:
+                a["profiles"][ident] = client.name
+                self.dirty_since = 0
+            self.owner[ident] = machine
+        if self.dirty_since == 0:
+            self.save()
+        else:
+            self.touched(now)
+        return None
+
+    def rows(self):
+        out = []
+        for machine, a in self.accounts.items():
+            out.append({"machine": machine, "first": a.get("first", 0), "last": a.get("last", 0),
+                        "visits": a.get("visits", 0), "ip": a.get("ip", ""), "country": a.get("country", ""),
+                        "profiles": [{"id": k, "name": v} for k, v in a["profiles"].items()]})
+        out.sort(key=lambda r: -r["last"])
+        return out
+
+
 class Pictures:
     """Players' pictures (state/pictures/<ID>.jpg) and their last cards (level, mansions beaten),
     so friends see them even while they're offline."""
@@ -628,6 +747,7 @@ class Lobby:
         self.store = Store(state)
         self.leaderboard = Leaderboard(state)
         self.pictures = Pictures(state)
+        self.accounts = Accounts(state)
         self.vpn = VpnCheck(state)
 
     def new_code(self):
@@ -663,9 +783,10 @@ class Lobby:
 
     async def check_player(self, client):
         """Why this player can't play here (a message for them), or None."""
-        if Store.find(self.store.bans, client.ip, client.id) is not None:
-            self.note_turned_away(client, "banned (player ID)" if Store.find(self.store.bans, client.ip, None) is None
-                                  else "banned (address)")
+        if Store.find(self.store.bans, client.ip, client.id, client.machine) is not None:
+            self.note_turned_away(client, "banned (address)" if Store.find(self.store.bans, client.ip, None) is not None
+                                  else "banned (player ID)" if Store.find(self.store.bans, None, client.id) is not None
+                                  else "banned (computer)")
             return BANNED_MESSAGE
         if is_local_address(client.ip):
             return None
@@ -810,6 +931,10 @@ class Lobby:
                 machine = msg.get("machine", "")
                 client.machine = machine if isinstance(machine, str) and MACHINE_PATTERN.match(machine) else ""
                 refusal = await self.check_player(client)
+                if refusal is None:
+                    refusal = self.accounts.hello(client, msg.get("forget"))
+                    if refusal is not None:
+                        self.note_turned_away(client, "friend code of another computer")
                 if refusal is not None:
                     client.send({"op": "error", "msg": refusal})
                     return None
@@ -1065,11 +1190,11 @@ class Lobby:
             r["since"] = int(r["since"])
         return out
 
-    def disconnect(self, ident=None, ip=None):
-        """Hangs up on every connection of that player (by ID, or by address). Returns how many."""
+    def disconnect(self, ident=None, ip=None, machine=None):
+        """Hangs up on every connection of that player (by ID, address or computer). Returns how many."""
         n = 0
         for c in list(self.everyone):
-            if (ident and c.id == ident) or (ip and c.ip == ip):
+            if (ident and c.id == ident) or (ip and c.ip == ip) or (machine and c.machine == machine):
                 if not c.closed:
                     n += 1
                 c.close()
@@ -1083,6 +1208,17 @@ class Lobby:
         if op == "unrecord":
             ident = str(req.get("id", "")).upper()
             return {"ok": True, "removed": self.leaderboard.remove_id(ident)}
+        if op == "accounts":
+            rows = self.accounts.rows()
+            limit = req.get("limit")
+            return {"ok": True, "total": len(rows),
+                    "accounts": rows[:limit] if isinstance(limit, int) and limit > 0 else rows}
+        if op == "forget":
+            machine = str(req.get("machine", ""))
+            if self.accounts.forget(machine):
+                log.info("admin: forgot computer %s", machine)
+                return {"ok": True, "msg": "Forgot that computer: its friend codes are free again."}
+            return {"ok": True, "msg": "No such computer."}
         if op == "status":
             return {"ok": True, "players": self.players(), "bans": self.store.bans, "allowed": self.store.allowed,
                     "turned_away": list(self.turned_away)[::-1], "settings": self.store.settings,
@@ -1092,25 +1228,27 @@ class Lobby:
                     "lookup_failures": self.vpn.lookup_failures}
         ident = str(req.get("id") or "").upper() or None
         ip = str(req.get("ip") or "") or None
+        machine = str(req.get("machine") or "") or None
         name = clean_name(req.get("name") or ident or ip or "")
         if op == "disconnect":
             n = self.disconnect(ident, None if ident else ip)
             log.info("admin: disconnected %s (%s, %s)", name, ident, ip)
             return {"ok": True, "msg": "Disconnected %s." % name if n else "%s wasn't connected." % name}
         if op == "ban":
-            if not ident and not ip:
+            if not ident and not ip and not machine:
                 return {"ok": False, "msg": "Nothing to ban."}
-            if Store.find(self.store.bans, ip, ident) is None:
-                self.store.bans.append({"ip": ip or "", "id": ident or "", "name": name, "when": int(time.time()),
-                                        "reason": str(req.get("reason", ""))[:100]})
+            if Store.find(self.store.bans, ip, ident, machine) is None:
+                self.store.bans.append({"ip": ip or "", "id": ident or "", "machine": machine or "", "name": name,
+                                        "when": int(time.time()), "reason": str(req.get("reason", ""))[:100]})
                 self.store.allowed = [a for a in self.store.allowed if Store.find([a], ip, ident) is None]
                 self.store.save()
-            self.disconnect(ident, ip)
-            log.info("admin: banned %s (%s, %s)", name, ident, ip)
+            self.disconnect(ident, ip, machine)
+            log.info("admin: banned %s (%s, %s, %s)", name, ident, ip, machine)
             return {"ok": True, "msg": "Banned %s." % name}
         if op == "unban":
             before = len(self.store.bans)
-            self.store.bans = [b for b in self.store.bans if Store.find([b], ip, ident) is None]
+            self.store.bans = [b for b in self.store.bans      # (an ID may name a computer too)
+                               if Store.find([b], ip, ident, machine or ident) is None]
             self.store.save()
             log.info("admin: unbanned %s", name)
             return {"ok": True, "msg": "Unbanned %s." % name if len(self.store.bans) < before

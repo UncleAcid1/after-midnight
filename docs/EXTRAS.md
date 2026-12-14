@@ -249,8 +249,10 @@ players; the list shows how many are in each game).
 Every player profile has a unique ID, made the first time it's needed (`Player IDs.txt`,
 `ABCD-EFGH-JKLM`): it's the profile's friend code, and what multiplayer saves are filed under.
 The computer has an ID too (`Machine ID.txt`, random, the same for every profile): the lobby's
-owner sees it, other players never do. "This computer's ID" on the profile card shows it and can
-make a new one, after a warning (docs/ONLINE.md).
+owner sees it, other players never do. The lobby keeps an account per computer, and a friend
+code can only be used online from its own computer. "This computer's ID" on the profile card
+shows it, makes a new one (after a warning that the lobby's account is erased) or takes an old
+computer's ID after a move (docs/ONLINE.md).
 
 ### Online records
 

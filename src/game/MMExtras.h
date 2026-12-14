@@ -442,6 +442,7 @@ const char *OnlineProfileID(const char *profile);
 const char *OnlineMyID(void);
 const char *OnlineMachineID(void);
 const char *OnlineNewMachineID(void);
+Boolean OnlineUseMachineID(const char *typed);
 int  OnlineGetFriends(OnlineFriend *out, int max);
 int  OnlineGetRecentPlayers(OnlineFriend *out, int max);
 Boolean OnlineIsFriend(const char *id);
