@@ -1216,6 +1216,14 @@ void DebugAutoStart(void)
         }
         return;
     }
+    if (getenv("MM_DEBUG_CUSTOM") != NULL) {    // testing aid: start this custom mansion
+        ExitTitleScreen();
+        if (MMOpenCustomMansionNamed(getenv("MM_DEBUG_CUSTOM")) == 0)
+            StartCustomMansion();
+        else
+            printf("MM_DEBUG_CUSTOM: no custom mansion \"%s\"\n", getenv("MM_DEBUG_CUSTOM"));
+        return;
+    }
     if (autoStart == NULL)
         return;
     if (net != NULL && strncmp(net, "host:", 5) == 0 &&
@@ -1272,6 +1280,7 @@ void StartGameNoEditor(void)
         SetUpTitleScreen();
     } else {
         gCurrentLevel = GEGetLevelNumber(levelResID, 1, 200);
+        MansionPicturesGameStarted(gCurrentLevel);
         ResetKeys();
         StartGame(levelResID, gCurrentLevel, true);
     }
@@ -1483,6 +1492,7 @@ static void RunAnimationCoreInFrame(void);
 void RunAnimationCore(void)
 {
     MapNoteSharedRoom();                // several computers: the room's picture for the map
+    MansionPicturesBetweenFrames();     // pictures for the mansion chooser
     if (gMapWanted || gPauseWanted) {       // (asked for during the last frame)
         Boolean map = gMapWanted, pause = gPauseWanted;
         gMapWanted = gPauseWanted = false;

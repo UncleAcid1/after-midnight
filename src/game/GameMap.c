@@ -835,9 +835,10 @@ short GetMapRoomHeight(SWRect *rectP)
 // ---------------------------------------------------------------------------
 // The map in a game on several computers (SharedMap)
 
-/// Takes the room's picture as UpdateCurRoomPreviewInMapCache does, but puts back exactly what it
-/// hid or showed (a hero blinking after reappearing, say, stays as he was).
-static void TakeSharedRoomPicture(short levelNumber)
+/// Draws the room once more as UpdateCurRoomPreviewInMapCache does (no hero, halo or notices) and
+/// lets take() have it while it's drawn, then puts back exactly what it hid or showed (a hero
+/// blinking after reappearing, say, stays as he was). Also for the mansion chooser's pictures.
+void RenderRoomForPicture(short levelNumber, void (*take)(short levelNumber))
 {
     SpritePtr heroP = GetHeroSprite(), s;
     CallBackPtr callBack;
@@ -865,7 +866,7 @@ static void TakeSharedRoomPicture(short levelNumber)
     SWUpdateSpriteWorld(gSpriteWorldP, false);
     gTakingMapPicture = false;
     ShowZzzzForMapPicture(true, zzzz, 16);
-    AddCurrentRoomToMapCache(levelNumber);
+    take(levelNumber);
     SWSetSpriteWorldAutoScaling(gSpriteWorldP, true);
     SWSetTileLayersVisible(gSpriteWorldP, 0, 5, false);
     SWSetPostEraseCallBack(gSpriteWorldP, callBack);
@@ -875,6 +876,11 @@ static void TakeSharedRoomPicture(short levelNumber)
         SWSetSpriteVisible(s, fpsVisible[n]);
     if (heroP != NULL)
         SWSetSpriteVisible(heroP, heroWasVisible);
+}
+
+static void KeepRoomPicture(short levelNumber)
+{
+    AddCurrentRoomToMapCache(levelNumber);
 }
 
 /// Between frames of a game on several computers: the first frame in a room takes its picture
@@ -895,7 +901,7 @@ void MapNoteSharedRoom(void)
     if (gCurrentLevel == lastLevel || gSWSkipDrawing)
         return;
     lastLevel = gCurrentLevel;
-    TakeSharedRoomPicture(gCurrentLevel);
+    RenderRoomForPicture(gCurrentLevel, KeepRoomPicture);
 }
 
 /// SetUpInGameMapScreen in a game on several computers: the game's sprites and tiles stay put.
@@ -913,7 +919,7 @@ static void SetUpSharedMapScreen(void)
     SWSetSpriteLayersVisible(gBackgroundScreenSpriteLayerP, gBackgroundPictureSpriteLayerP, true);
     saveTileBackgroundP = gSpriteWorldP->backgroundTileSpriteP;
     gSpriteWorldP->backgroundTileSpriteP = NULL;
-    TakeSharedRoomPicture(gCurrentLevel);      // (the room as it is now)
+    RenderRoomForPicture(gCurrentLevel, KeepRoomPicture);  // (the room as it is now)
     averageFrameRate = 0;                       // (no rooms are loaded: nothing slows scrolling)
 
     gCurrentScrollSpeed = 0;

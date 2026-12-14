@@ -1414,6 +1414,42 @@ static int OpenCustomMansionItem(const ListItem *item)
     return MMOpenCustomMansionUsingPathAndName(path, item->name);
 }
 
+/// Every custom mansion's name (as the Custom Mansions list has them, without ".zip"), sorted.
+int MMListCustomMansions(char (*names)[256], int max)
+{
+    ListItem *items = AllocListItems();
+    int count, i;
+
+    if (items == NULL)
+        return 0;
+    count = GatherCustomMansions(items);
+    for (i = 0; i < count && i < max; i++)
+        MansionNameOfItem(&items[i], names[i], sizeof(names[i]));
+    free(items);
+    return i;
+}
+
+/// Opens the custom mansion of that name (MMListCustomMansions). Returns 0 if it was opened.
+int MMOpenCustomMansionNamed(const char *name)
+{
+    ListItem *items = AllocListItems();
+    char other[256];
+    int count, i, err = -1;
+
+    if (items == NULL)
+        return -1;
+    count = GatherCustomMansions(items);
+    for (i = 0; i < count; i++) {
+        MansionNameOfItem(&items[i], other, sizeof(other));
+        if (strcmp(other, name) == 0) {
+            err = OpenCustomMansionItem(&items[i]);
+            break;
+        }
+    }
+    free(items);
+    return err;
+}
+
 /// Lets the player pick a custom mansion (bundled or their own) and opens it. Returns 0 if opened.
 int MMDoOpenMansionDialog(void)
 {

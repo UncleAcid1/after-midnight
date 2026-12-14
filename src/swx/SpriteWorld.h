@@ -545,6 +545,7 @@ SWError SWCreateFrameFromFile(FramePtr *newFrameP, const char *filename, SWBoole
 SWError SWUpdateFrameFromFile(FramePtr frameP, const char *filename, SWBoolean selfMask);
 SWError SWCreateFrameFromWorkArea(SpriteWorldPtr spriteWorldP, FramePtr *newFrameP, SWRect *areaRectP);
 void    SWUpdateFrameFromWorkArea(SpriteWorldPtr spriteWorldP, FramePtr frameP, SWRect *areaRectP);
+Uint8  *SWReadWorkAreaPixels(SpriteWorldPtr spriteWorldP, SWRect *areaRectP, int *width, int *height);
 int     SWDisposeFrame(FramePtr *oldFramePP);
 void    SWLockFrame(FramePtr srcFrameP);
 void    SWUnlockFrame(FramePtr srcFrameP);

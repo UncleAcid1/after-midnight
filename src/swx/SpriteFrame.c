@@ -186,6 +186,37 @@ void SWUpdateFrameFromWorkArea(SpriteWorldPtr spriteWorldP, FramePtr frameP, SWR
     BKCopyFramebufferToGLSurface(frameP->glSurfaceP, x, y, w, h);
 }
 
+/*  Reads what is currently drawn in areaRectP (design coordinates) back as RGBA pixels, top
+    row first (malloc'd; the caller frees them). NULL where pixels can't be read (the PS3). */
+Uint8 *SWReadWorkAreaPixels(SpriteWorldPtr spriteWorldP, SWRect *areaRectP, int *width, int *height)
+{
+#ifdef MM_PS3
+    (void)spriteWorldP;
+    (void)areaRectP;
+    *width = *height = 0;
+    return NULL;
+#else
+    int x, y, w, h, row;
+    Uint8 *pixels, *line;
+
+    SWWorkAreaToFramebuffer(spriteWorldP, areaRectP, &x, &y, &w, &h);
+    if (w <= 0 || h <= 0 || (pixels = (Uint8 *)malloc((size_t)w * h * 4)) == NULL)
+        return NULL;
+    line = (Uint8 *)malloc((size_t)w * 4);
+    glPixelStorei(GL_PACK_ALIGNMENT, 1);
+    glReadPixels(x, y, w, h, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
+    for (row = 0; line != NULL && row < h / 2; row++) {        // (OpenGL's rows go up)
+        memcpy(line, pixels + (size_t)row * w * 4, (size_t)w * 4);
+        memcpy(pixels + (size_t)row * w * 4, pixels + (size_t)(h - 1 - row) * w * 4, (size_t)w * 4);
+        memcpy(pixels + (size_t)(h - 1 - row) * w * 4, line, (size_t)w * 4);
+    }
+    free(line);
+    *width = w;
+    *height = h;
+    return pixels;
+#endif
+}
+
 /// Disposes a frame once nothing else uses it. Returns true if it was freed.
 int SWDisposeFrame(FramePtr *oldFramePP)
 {

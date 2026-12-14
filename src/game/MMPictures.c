@@ -406,6 +406,27 @@ Boolean PictureSaveOwn(const char *id, const Uint8 *rgba)
     return true;
 }
 
+static void AppendToFile(void *context, void *data, int size)
+{
+    fwrite(data, 1, (size_t)size, (FILE *)context);
+}
+
+/// Any picture (RGBA, w x h) as a JPEG file. Returns true if it was written.
+Boolean PictureWriteJPEG(const char *path, const Uint8 *rgba, int w, int h, int quality)
+{
+    FILE *file = fopen(path, "wb");
+    Boolean ok;
+
+    if (file == NULL)
+        return false;
+    ok = stbi_write_jpg_to_func(AppendToFile, file, w, h, 4, rgba, quality) != 0;
+    if (fclose(file) != 0)
+        ok = false;
+    if (!ok)
+        remove(path);
+    return ok;
+}
+
 void PictureRemoveOwn(const char *id)
 {
     remove(PicturePath(id, "jpg"));

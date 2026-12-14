@@ -491,6 +491,7 @@ void    PictureFree(PictureImage *img);
 Boolean PictureRotate(PictureImage *img);
 void    PictureCrop(const PictureImage *img, float left, float top, float side, Uint8 *out, int size);
 Boolean PictureSaveOwn(const char *id, const Uint8 *rgba);
+Boolean PictureWriteJPEG(const char *path, const Uint8 *rgba, int w, int h, int quality);
 void    PictureRemoveOwn(const char *id);
 Boolean PictureHasFile(const char *id);
 Boolean PictureIsOwnPicture(const char *id);        ///< a picture of their own (not the character)
@@ -636,6 +637,7 @@ Boolean NetPump(void);
 Boolean NetPlayedTogether(void);
 Boolean MapOrPauseMustWait(Boolean pause);   ///< several computers, mid-frame: later (MidnightMansion.c)
 Boolean InSharedGameFrame(void);             ///< several computers, mid-frame (MidnightMansion.c)
+void RenderRoomForPicture(short levelNumber, void (*take)(short levelNumber));
 void MapNoteSharedRoom(void);                ///< several computers: a picture of the room for the map (GameMap.c)
 extern Boolean gTakingMapPicture;            ///< a room's picture for the map is being drawn (GameMap.c)
 void    NetDebugNote(const char *format, ...);    ///< testing aid: a line in the checksum dump  ///< a game on several computers (also once the others have gone)
@@ -672,5 +674,24 @@ Boolean DoChooseOtherPlayerDialog(const char *title, char exclude[][64], int num
                                   size_t size);
 int  MMDoRandomMansionDialog(void);
 void MMDoTrophyRoom(void);
+
+// Mansion pictures (MMMansionPictures.c)
+void MansionPictureKey(const char *mansion, char *key, size_t size);
+const char *MansionPicturePath(const char *mansion);
+const char *SavePicturePath(const char *savePath);
+void MansionPicturesGameStarted(short levelNumber);
+void MansionPicturesBetweenFrames(void);
+void MansionPicturesSaveMade(const char *savePath);
+
+// Choosing a mansion to play together (MMMansionChooser.c)
+enum { kChoseNothing, kChoseStandard, kChoseCustom, kChoseSave };
+typedef struct MansionChoice {
+    int     kind;
+    short   standard;           ///< kChoseStandard: its number (GetMansionNameFromIndex)
+    int     difficulty;         ///< (0 Easy, 1 Normal, 2 Hard)
+    char    custom[256];        ///< kChoseCustom: its name
+    MultiSaveInfo save;         ///< kChoseSave
+} MansionChoice;
+Boolean RunMansionChooser(int saveMode, MansionChoice *choice);
 
 #endif

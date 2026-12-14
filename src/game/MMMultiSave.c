@@ -116,6 +116,7 @@ Boolean MultiSaveWrite(int mode, const char *saveName)
         fprintf(file, "player = %s\t%d\t%ld\t%s\n", ids[p], characters[p], GetPlayerLoot(p), names[p]);
     fprintf(file, "turn = %s\n", ids[GetActivePlayer() >= 0 && GetActivePlayer() < n ? GetActivePlayer() : 0]);
     fclose(file);
+    MansionPicturesSaveMade(path);      // (where they are, for the mansion chooser)
     printf("Multiplayer game saved: %s/%s\n", folder, saveName);
     return true;
 }

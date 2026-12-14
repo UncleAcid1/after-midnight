@@ -296,50 +296,8 @@ static int NumGridPages(void)
 // ---------------------------------------------------------------------------
 // Drawing the pages
 
-static const Rect kPanel = { 80, 58, 1200, 902 };
-static const Rect kBody = { 102, 80, 1178, 880 };
 
-static void DrawFrame(const char *title, float alpha)
-{
-    Rect titleBar;
-    float tw, y = 148;
 
-    Shadow(kPanel, 26, alpha * 0.6f);
-    Wood(kPanel, alpha);
-    Card(kBody, 16, 2.5f, Alpha(Hex(0xc99a3e), alpha), Alpha(kNightTop, alpha), Alpha(kNightBottom, alpha));
-        // stars in the sky (fixed places, twinkling)
-    {
-        static const float stars[][2] = { { 160, 120 }, { 240, 98 }, { 330, 140 }, { 950, 104 }, { 1040, 136 },
-                                           { 1110, 100 }, { 420, 104 }, { 860, 142 }, { 190, 160 }, { 1000, 160 } };
-        size_t i;
-        for (i = 0; i < SDL_arraysize(stars); i++) {
-            float tw2 = 0.35f + 0.65f * Pulse(1.3f + i * 0.37f);
-            Disc(stars[i][0], stars[i][1], 1.6f + (i % 3) * 0.5f, Alpha(Hex(0xfff3c4), alpha * tw2 * 0.8f));
-        }
-    }
-        // the moon
-    Glow(R(1046, 86, 1086, 126), 26, Alpha(Hex(0xfff0b0), alpha * 0.18f));
-    Disc(1066, 106, 18, Alpha(Hex(0xfff3cf), alpha * 0.95f));
-    Disc(1074, 100, 16, Alpha(kNightTop, alpha));
-        // the title, lettered in gold between two flourishes
-    tw = TextWidth(gUI.titleFont, 50, title);
-    titleBar = R(640 - tw / 2 - 60, y - 8, 640 + tw / 2 + 60, y - 6);
-    Fill(R(titleBar.x0 - 110, y - 18, titleBar.x0, y - 16), Alpha(kGoldDark, alpha * 0.9f));
-    Fill(R(titleBar.x1, y - 18, titleBar.x1 + 110, y - 16), Alpha(kGoldDark, alpha * 0.9f));
-    Disc(titleBar.x0 - 116, y - 17, 4, Alpha(kGold, alpha));
-    Disc(titleBar.x1 + 116, y - 17, 4, Alpha(kGold, alpha));
-    TextAt(gUI.titleFont, 50, title, 640, y, 1, Alpha(kGold, alpha), 0.85f, 0);
-}
-
-static void DrawFooter(const char *pc, const char *pad, float alpha)
-{
-#ifdef MM_PS3
-    (void)pc;
-    TextAt(gUI.font, 15, pad, 640, 868, 1, Alpha(kLilac, alpha * 0.85f), 0, 1000);
-#else
-    TextAt(gUI.font, 15, gControllerHidesCursor ? pad : pc, 640, 868, 1, Alpha(kLilac, alpha * 0.85f), 0, 1000);
-#endif
-}
 
 /// A small text link (centred on x), underlined when lit.
 static void Link(int id, float x, float y, const char *label, Color litColor, float alpha)
@@ -862,18 +820,6 @@ static void DrawCropPage(float alpha)
                alpha);
 }
 
-/// The pointer goes over everything (its layer was drawn before this).
-static void DrawCursorOnTop(void)
-{
-    SpritePtr spriteP;
-
-    if (!gCustomCursorSpriteLayerP->layerIsVisible)
-        return;
-    for (spriteP = SWGetNextSprite(gCustomCursorSpriteLayerP, NULL); spriteP != NULL;
-         spriteP = SWGetNextSprite(gCustomCursorSpriteLayerP, spriteP))
-        if (spriteP->isVisible)
-            spriteP->frameDrawProc(spriteP, spriteP->curFrameP, spriteP->drawData->horizLoc, spriteP->drawData->vertLoc);
-}
 
 static void FriendsPostDraw(SpriteWorldPtr w)
 {

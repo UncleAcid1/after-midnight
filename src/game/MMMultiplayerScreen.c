@@ -820,41 +820,48 @@ static void StartNetworkGame(int rowKind, const char *address)
         return;
     }
     {
-            // the host picks: one of the game's mansions, a custom one (the other computer needs
+            // the host picks: one of the game's mansions, a custom one (the other computers need
             // that one too), or (Co-op, Arcade Split Screen) a game these players saved together
-        static char labels[5][300];
-        const char *choices[5] = { "A mansion from the game", "A custom mansion" };
-        MultiSaveInfo saves[3];
-        int numSaves = netMode == kNetModeRelay    ? MultiSaveListForCurrentGroup(kMultiSaveCoop, saves, 3)
-                       : netMode == kNetModeArcade ? MultiSaveListForCurrentGroup(kMultiSaveArcade, saves, 3)
-                                                   : 0;
-        int i, choice;
-        char detail[200];
+        MansionChoice c;
+        unsigned char mansionName[256] = { 0 };
+        static const char *difficulties[] = { "\005 Easy", "\007 Normal", "\005 Hard" };
 
-        for (i = 0; i < numSaves; i++) {
-            MultiSaveDescribe(&saves[i], detail, sizeof(detail));
-            snprintf(labels[i], sizeof(labels[i]), "Continue \"%.60s\"  (%s)", saves[i].name, detail);
-            choices[2 + i] = labels[i];
+        if (!RunMansionChooser(netMode == kNetModeRelay ? kMultiSaveCoop : netMode == kNetModeArcade ? kMultiSaveArcade : -1,
+                               &c)) {
+            NetEndSession();                // (back: the others are told the game is off)
+            EnterMultiplayerScreenAgain();
+            return;
         }
-        choice = DoSimpleChoiceDialog("Choose a mansion", choices, 2 + numSaves, 0);
-        if (choice >= 2) {
-            NetSetContinueSave(saves[choice - 2].path);
+        if (c.kind == kChoseSave) {
+            NetSetContinueSave(c.save.path);
             if (netMode == kNetModeArcade) {
-                if (SplitContinueSave(saves[choice - 2].path) != 0)
+                if (SplitContinueSave(c.save.path) != 0)
                     NetEndSession();
             } else {
-                MultiplayerContinueSave(saves[choice - 2].path);
+                MultiplayerContinueSave(c.save.path);
             }
             return;
         }
-        if (choice == 1 && MMDoOpenMansionDialog() == 0) {
-            StartCustomMansion();
-            return;
+        DoGameFadeToBlackFullAnim(30, false);
+        if (c.kind == kChoseCustom) {
+            if (MMOpenCustomMansionNamed(c.custom) == 0) {
+                StartCustomMansion();
+                return;
+            }
+        } else {
+            gDifficultySetting = (short)c.difficulty;
+            SWConcatPascalStrings(mansionName, GetMansionNameFromIndex(c.standard));
+            SWConcatPascalStrings(mansionName, (ConstStringPtr)difficulties[c.difficulty]);
+            ExitTitleScreen();
+            if (MyOpenStandardMansion(mansionName, c.standard) == 0) {
+                StartGameNoEditor();
+                return;
+            }
         }
+        DoGameFadeToNormal(0);              // (it couldn't be opened)
+        NetEndSession();
+        EnterMultiplayerScreenAgain();
     }
-    DoGameFadeToBlackFullAnim(30, false);
-    ExitTitleScreen();
-    SetUpDifficultyScreen();
 }
 
 /// A text entry dialog over the screen.

@@ -79,6 +79,26 @@ controller all work. **Add a player** asks for their controls (the keyboard, or 
 by name), then their profile; a player's controls field opens the same list. **Controllers...**
 opens the Controllers menu.
 
+**Choose a Mansion** (`MMMansionChooser.c`): in a game on the network or online, once everyone
+is in, the host chooses from cards, each with a picture of the mansion's first room: the games
+this group saved together (only theirs, each with a picture of where they left off, who played
+and when), the game's eleven mansions (Easy, Normal or Hard at the top; Tab or a controller's Y
+switches) and the custom mansions. The list scrolls with the mouse wheel, the arrow keys or the
+d-pad (it follows the chosen card), Page Up/Down or the shoulder buttons; clicking a card,
+Return or Cross chooses it. Back ends the game for everyone and goes back to the Multiplayer
+screen. It's drawn with the Players & Friends screen's kit (`MMUIKit.inc`).
+
+The pictures (`MMMansionPictures.c`) are taken from the game itself, like the map's: the first
+time a mansion is played on a computer, its first room is drawn once more without the hero
+between two frames and kept as a small JPEG in `Mansion Pictures` next to the preferences; in
+a game of several players the room they're in is kept too, and a save gets it as
+`<save>.jpg`. The game's mansions and the bundled custom ones come with pictures
+(`extras/Mansion Pictures`, made by `tools/make_mansion_pictures.sh` with the testing aids
+`MM_DEBUG_MANSION_PICTURES=<folder>`, `MM_DEBUG_QUIT_AFTER_PICTURE=1` and
+`MM_DEBUG_CUSTOM=<custom mansion>`, which starts a custom mansion). The PS3 can't read pictures
+back from the screen: it shows the bundled ones, and a mansion without one gets a drawn night
+sky. Split screen takes none.
+
 | Game | Players | Where |
 |---|---|---|
 | Co-op | 2-4 take turns | one computer, or two |
@@ -241,7 +261,8 @@ Multiplayer games are saved for the group that played them, never in a profile's
 games: in `Multiplayer Saves/<game>-<everyone's IDs>/`, with a `.txt` beside each save saying
 who played (name, character, share of the loot) and whose turn it was. A save is only offered
 when exactly the same people are together again, in the lobby of the same kind of game:
-**Continue "Falcon Manor Normal 3"** appears above Choose a mansion. Add or swap a player and it's
+**Continue "Falcon Manor Normal 3"** appears above Choose a mansion (on the network, the
+group's saves are the first cards of Choose a Mansion). Add or swap a player and it's
 gone (it comes back when the group does).
 
 - **Co-op on one computer**: the pedestal asks for a name as usual ("Save the team's game as").
