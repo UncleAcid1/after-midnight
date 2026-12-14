@@ -146,6 +146,10 @@ static SpritePtr AddArrowButton(short buttonID, short pictID, short h, Boolean d
     return buttonP;
 }
 
+/// Where the line that opens the online records is (640x480 design units).
+static const SWRect kOnlineRecordsLine = { 466, 200, 480, 440 };
+Boolean gOpenOnlineRecords = false;
+
 /// Shows the high scores of mansion screenIndex (if showIndex, else the first one).
 void SetUpHighScoresScreen(short screenIndex, Boolean showIndex, Boolean returnToMapScreen)
 {
@@ -159,6 +163,7 @@ void SetUpHighScoresScreen(short screenIndex, Boolean showIndex, Boolean returnT
     gFirstHighScoresIndex = 0;
     gLastHighScoresIndex = gCanPlayBothEpisodes ? 10 : 4;
     gCurrentHighScoresScreenIndex = showIndex ? screenIndex : gFirstHighScoresIndex;
+    gOpenOnlineRecords = gControllerMenuAlt2 = false;
 
     MMDisposeAllSpritesInSpriteWorld(gSpriteWorldP);
     gCurrentGameMode = kNoGameMode;
@@ -206,6 +211,21 @@ void HandleHighScoresScreenCallback(void)
 
     mouseDown = MMGetMouse(&mouse);
     SWConvertCoordinates(gSpriteWorldP, &mouse);
+    {       // the online records (added by this version): the line under the table, R or Triangle / Y
+        static Boolean wasDown = true;
+        Boolean onLine = mouse.v >= kOnlineRecordsLine.top && mouse.v <= kOnlineRecordsLine.bottom &&
+                         mouse.h >= kOnlineRecordsLine.left && mouse.h <= kOnlineRecordsLine.right;
+        Boolean clicked = mouseDown && !wasDown && onLine;
+        wasDown = mouseDown;
+        if (clicked || gOpenOnlineRecords || gControllerMenuAlt2) {
+            char name[256];
+            gOpenOnlineRecords = gControllerMenuAlt2 = false;
+            SWCopyPascalStringToCString(GetMansionNameFromIndex(gCurrentHighScoresScreenIndex), name);
+            LeaderboardShowRecords(name, gDifficultySetting);
+            wasDown = true;
+            return;
+        }
+    }
     buttonID = ProcessButtonSprites(gTopSpriteLayerP, gTopSpriteLayerP, mouse, mouseDown, false, false);
     if (buttonID == -1)
         return;
@@ -297,6 +317,16 @@ void DrawContentsForHighScoresScreen(short mansionIndex)
             }
         }
     }
+
+        // the online records (added by this version)
+    style.size = 11;
+    SWCopyCStringToPascalString("Arial", style.fontName);
+    style.justification = 2;
+#ifdef MM_PS3
+    MyDrawCTextJustified("Online records: press Triangle", &style, (SWRect *)&kOnlineRecordsLine, &kYellow);
+#else
+    MyDrawCTextJustified("Online records: click here or press R", &style, (SWRect *)&kOnlineRecordsLine, &kYellow);
+#endif
 
     MMRenderSceneForWorkAreaSprite(gSpriteWorldP);
         // (the original autoscaled a 640x480 rect here, but captured backgroundTileRect)

@@ -57,6 +57,31 @@ Open (or System Settings → Privacy & Security → Open Anyway). Its background
 (`MM_RESOURCES_DIR` is the folder that contains `Game Data`; by default the game looks next to
 the executable.)
 
+## Windows (first test version)
+
+GitHub Actions builds the Windows version on every push (`.github/workflows/build.yml`): on the
+run's page, under **Artifacts**, **After-Midnight-Windows-…** is a `.zip` with the folder
+`After Midnight` (the program, `SDL2.dll`, `Game Data` and `Game Data Extras`). Unzip it and
+run `Midnight Mansion HD.exe`. It is cross-compiled on Linux with MinGW-w64; to build it
+yourself:
+
+    sudo apt install cmake gcc-mingw-w64-x86-64
+    # SDL2-devel-2.32.10-mingw.tar.gz from https://github.com/libsdl-org/SDL/releases, unpacked here
+    cmake -B build-win -DCMAKE_BUILD_TYPE=Release \
+          -DCMAKE_TOOLCHAIN_FILE=platform/windows/mingw-w64.cmake \
+          -DSDL2_DIR="$PWD/SDL2-2.32.10/x86_64-w64-mingw32/lib/cmake/SDL2"
+    cmake --build build-win -j
+
+Put `SDL2.dll` (from the SDL2 folder's `x86_64-w64-mingw32/bin`) and the `Game Data` folder next
+to the `.exe`, and `extras/` as `Game Data Extras`. Saves, profiles and settings live in
+`%APPDATA%\ActionSoft\Midnight Mansion\`, with the log `After Midnight log.txt` (the one
+before it is kept as `After Midnight log previous.txt`; a crash writes its cause there).
+
+What is Windows-specific: Winsock behind the same socket calls (`src/windows/WinNet.c`), Fibers
+for the split-screen coroutines (`MMCoroutine.c`), the program's data and bss found through
+MinGW's linker symbols for split screen (`MMSplit.c`), and the log. It has been built, but not
+yet played: it was made to be tested in CrossOver on a Mac, then on a real PC.
+
 ## PS3
 
 GitHub Actions builds the PS3 package on every push (`.github/workflows/build.yml`); how to

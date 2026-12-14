@@ -65,14 +65,17 @@ typedef struct SplitPlayer {
     SDL_Event       queue[kEventQueueSize];
     int             queueHead, queueTail;
     int             status;
-    int             debugAction;    ///< testing aid: 1 finish, 2 die
+    int             debugAction;    ///< testing aid: 1 finish, 2 die, 3/4 shield, 5 team save
     Boolean         presented;      ///< drew a frame since the last time events were pumped
     Boolean         pumped;
+    Boolean         releaseKeys;    ///< let go of every key and button before its next input
     Uint32          finishMs;       ///< race time, penalties included
+    long            baseSeconds;    ///< a continued team save: the time played before
     int             deaths;
     int             place;          ///< 1st, 2nd... (race)
     Uint32          remoteElapsedMs;///< a remote player's race time so far
     Boolean         left;           ///< a remote player who left the game
+    Boolean         cutOff;         ///< ...or one out of reach: the host, who linked us, left
     ObjectsCarriedRec lastObjects;  ///< co-op: redo the status bar when the shared items change
 
         // published every frame for the other players (phantoms, map)
@@ -260,6 +263,19 @@ static void FindSegments(Split *s)
     s->segments[1].size = (size_t)(__mm_game_bss_end - __mm_game_bss_start);
     s->numSegments = 2;
 }
+#elif defined(_WIN32)
+/*  Windows (MinGW): the program's own .data and .bss, which GNU ld marks; the C library and
+    SDL are DLLs with their own, as on Linux. */
+extern char __data_start__[], __data_end__[], __bss_start__[], __bss_end__[];
+
+static void FindSegments(Split *s)
+{
+    s->segments[0].addr = (unsigned char *)__data_start__;
+    s->segments[0].size = (size_t)(__data_end__ - __data_start__);
+    s->segments[1].addr = (unsigned char *)__bss_start__;
+    s->segments[1].size = (size_t)(__bss_end__ - __bss_start__);
+    s->numSegments = 2;
+}
 #else
 extern char __data_start[], _end[];
 
@@ -415,8 +431,12 @@ static void RegisterSharedState(Split *s)
         RoomSyncShareState(Share);
         SHARE(gScore);
         SHARE(gOldScore);
-        SHARE(gObjects);
-        SHARE(gNumItemsBeingCarried);
+            // ...but not the shields: each player has their own (MMCoopSync.c), so each one's
+            // status bar holds their own items
+        Share(&gObjects.counts[0], kShieldItem * sizeof(gObjects.counts[0]));
+        SHARE(gObjects.hasLantern);
+        SHARE(gObjects.hasBackpack);
+        SHARE(gLastSavePedestalObjectID);       // the save statue stands where the team saved
         SHARE(gNumSecretsFound);
     }
     ComputeRanges(s);
@@ -587,12 +607,17 @@ static void ComputeLayout(Split *s)
 // ---------------------------------------------------------------------------
 // Input: each player's keys and controller go to their own game only
 
+/*  On several computers each has one player, its own (firstLocal): this computer's keyboard and
+    controllers are all theirs. (Every slot is marked as the keyboard there, which made the first
+    slot, the host's, take every key: a guest's hero didn't move.) */
 static int ControllerOwner(Split *s, SDL_JoystickID id)
 {
     int pad = ControllerIndexForInstanceID(id), i;
 
     if (pad < 0)
         return -1;
+    if (s->network)
+        return s->firstLocal;
     for (i = 0; i < s->numPlayers; i++)
         if (s->input[i] == kSplitInputPad1 + pad)
             return i;
@@ -602,6 +627,9 @@ static int ControllerOwner(Split *s, SDL_JoystickID id)
 static int InputOwner(Split *s, int input)
 {
     int i;
+
+    if (s->network)
+        return input == kSplitInputKeyboard || input == kSplitInputKeyboardLeft ? s->firstLocal : -1;
     for (i = 0; i < s->numPlayers; i++)
         if (s->input[i] == input)
             return i;
@@ -641,16 +669,33 @@ static void TogglePauseMenu(Split *s);
 static void HandlePauseInput(Split *s, int press);
 static void ResizeSplit(Split *s);
 
+/// On several computers the one player here plays with both halves of the keyboard, but a key
+/// they have given one of their own controls (Options > Controls) does what they gave it.
+static Boolean OwnControlKey(SDL_Scancode sc)
+{
+    size_t i;
+
+    for (i = 0; i < SDL_arraysize(gKeyPrefs.primaryKeys); i++)
+        if (gKeyPrefs.primaryKeys[i] == (long)sc)
+            return true;
+    return false;
+}
+
 static void RouteKey(Split *s, SDL_Event *e)
 {
     int control = LeftKeyboardControl(e->key.keysym.scancode), owner;
     SDL_Keycode sym = e->key.keysym.sym;
 
-        // testing aid (MM_DEBUG_CHEATS): F5/F6 player 1 finishes/dies, F7/F8 player 2, ...
+    if (control >= 0 && s->network && OwnControlKey(e->key.keysym.scancode))
+        control = -1;
+
+        // testing aid (MM_DEBUG_CHEATS): F5/F6 player 1 finishes/dies, F7/F8 player 2, ...;
+        // with Shift, picks up / uses up a shield; with Ctrl, uses a save statue
     if (sym >= SDLK_F5 && sym <= SDLK_F12 && getenv("MM_DEBUG_CHEATS") != NULL) {
         int player = (sym - SDLK_F5) / 2;
         if (e->type == SDL_KEYDOWN && player < s->numPlayers)
-            s->players[player].debugAction = (sym - SDLK_F5) % 2 + 1;
+            s->players[player].debugAction = (e->key.keysym.mod & KMOD_CTRL) ? 5 :
+                                              (sym - SDLK_F5) % 2 + 1 + ((e->key.keysym.mod & KMOD_SHIFT) ? 2 : 0);
         return;
     }
 
@@ -773,6 +818,12 @@ Boolean SplitPumpPlayerEvents(void)
         MMCoroutineYield();         // a loop waiting for something without drawing: next frame
     p->pumped = true;
     p->presented = false;
+    if (p->releaseKeys) {
+            // back from the pause menu or Options: the releases made meanwhile never came here
+        p->releaseKeys = false;
+        ResetKeys();
+        ControllerReleaseAll();
+    }
     while (p->queueHead != p->queueTail) {
         SDL_Event e = p->queue[p->queueHead];
         p->queueHead = (p->queueHead + 1) % kEventQueueSize;
@@ -845,6 +896,8 @@ static void PublishHero(SplitPlayer *p)
     }
     if (heroP == NULL)
         heroP = SWGetNextSprite(gDeadHeroSpriteLayerP, NULL);     // blinking, back after dying
+    if (p->room != gCurrentLevel)
+        GameLog("split: %s goes to room %d", GetPlayerDisplayName(p->index), gCurrentLevel);
     p->room = gCurrentLevel;
     p->heroVisible = heroP != NULL && heroP->isVisible;
     if (heroP != NULL) {
@@ -860,8 +913,10 @@ static void PublishHero(SplitPlayer *p)
 /// The co-op status bar shows the team's items: redo it when another player changed them.
 static void SyncSharedStatusBar(SplitPlayer *p)
 {
-    if (gSplit->mode != kSplitModeCoop)
-        return;
+    if (gSplit->mode != kSplitModeCoop || gCurrentGameMode != kPlayingGameMode)
+        return;                 // (the map's title is where the status bar is: after it closes)
+    CoopGiveTeamShields();
+    CoopShowSaveStatue();
     if (memcmp(&p->lastObjects, &gObjects, sizeof(gObjects)) != 0) {
         RestoreStatsFromObjectsCarried();
         p->lastObjects = gObjects;
@@ -976,10 +1031,13 @@ void SplitSaveTeam(void)
         ShowSavedNotice(me->index, "Saved");     // a race: lives back, a checkpoint
         return;
     }
-    if (s->network) {
+    if (s->network && NetArcadeActive() && (NetLocalPlayer() == 0 || !NetPlayerLeft(0))) {
         TeamSaveNetRequest();
         return;
     }
+        // (on several computers once the host has gone: this computer saves what it has, the
+        // team's game and its own players' places; the others' are missing, as when their part
+        // doesn't come in)
     folder = MultiSaveFolderForCurrentGame(kMultiSaveArcade);
     if (folder == NULL)
         return;
@@ -991,12 +1049,15 @@ void SplitSaveTeam(void)
     t.team = TeamSaveCapture(false, &t.teamLength);
     for (i = 0; i < s->numPlayers; i++) {
         PartCapture c = { NULL, 0 };
+        if (s->players[i].remote)
+            continue;
         WithPlayerGlobals(&s->players[i], CapturePart, &c);
         t.parts[i] = c.data;
         t.partLengths[i] = c.length;
     }
-    ShowSavedNotice(me->index, t.team != NULL && TeamSaveStore(folder, &t) ? "Team game saved"
-                                                                         : "The team's game couldn't be saved");
+    GameLog("split: team save in %s (room %d)", folder, gCurrentLevel);
+    ShowSavedNotice(me->index, t.team == NULL || !TeamSaveStore(folder, &t) ? "The team's game couldn't be saved"
+                               : s->network ? "Team game saved on this computer" : "Team game saved");
     TeamSaveFree(&t);
 }
 
@@ -1020,6 +1081,7 @@ static Boolean RestorePlayerState(SplitPlayer *p)
         SDL_RWclose(rw);
     if (err != 0)
         return false;
+    p->baseSeconds = gTimeSpentInMansion;
     RestoreStatsFromObjectsCarried();
     ResetFloorTileAnimations(false, true);
     SetCorrectGoldSilverTileImages(false);
@@ -1130,7 +1192,19 @@ static void PlayerMain(void *arg)
         if (p->debugAction != 0 && gCurrentGameMode == kPlayingGameMode) {
             if (p->debugAction == 1)
                 gBeatTheMansion = true;
-            else if (GetHeroSprite() != NULL && !HERO(GetHeroSprite())->isDead)
+            else if (p->debugAction == 3) {
+                if (AddItemToStats(kShieldItem)) {
+                    gObjects.counts[kShieldItem]++;
+                    CoopShieldPickedUp();
+                }
+            } else if (p->debugAction == 5) {
+                SplitSaveTeam();
+            } else if (p->debugAction == 4) {
+                if (gObjects.counts[kShieldItem] > 0) {
+                    RemoveItemFromStats(kShieldItem);
+                    gObjects.counts[kShieldItem]--;
+                }
+            } else if (GetHeroSprite() != NULL && !HERO(GetHeroSprite())->isDead)
                 KillHero(GetHeroSprite());
             p->debugAction = 0;
         }
@@ -1157,6 +1231,12 @@ static void PlayerMain(void *arg)
 
 /// From RunAnimationCore: the game ended for this player (game over, quit, or out of the
 /// mansion). Returns true if split screen takes it from here.
+/// Ghost Race: 15 seconds a death. (Arcade Split Screen has none: the team's time is the time.)
+static Uint32 PenaltyMs(const Split *s, const SplitPlayer *p)
+{
+    return s->mode == kSplitModeRace ? (Uint32)p->deaths * kDeathPenaltyMs : 0;
+}
+
 Boolean SplitTakeGameEnd(void)
 {
     SplitPlayer *p = RunningPlayer();
@@ -1172,15 +1252,17 @@ Boolean SplitTakeGameEnd(void)
     }
     if (gBeatTheMansion) {
         p->status = kPlayerFinished;
-        p->finishMs = SDL_GetTicks() - s->startTicks + (Uint32)p->deaths * kDeathPenaltyMs;
+        p->finishMs = SDL_GetTicks() - s->startTicks + PenaltyMs(s, p);
         for (i = 0, finished = 0; i < s->numPlayers; i++)
             if (s->players[i].status == kPlayerFinished)
                 finished++;
         p->place = finished;
+        GameLog("split: %s finished, %u ms, place %d", GetPlayerDisplayName(p->index), (unsigned)p->finishMs, p->place);
         if (s->mode == kSplitModeCoop)
             s->end = kEndTeamWon;
     } else {
         p->status = kPlayerOut;
+        GameLog("split: %s is out of lives", GetPlayerDisplayName(p->index));
         if (s->mode == kSplitModeCoop) {
                 // out of lives: the others play on; the team has lost when nobody is left
             for (i = 0, finished = 0; i < s->numPlayers; i++)
@@ -1198,8 +1280,10 @@ void SplitNoteDeath(void)
 {
     SplitPlayer *p = RunningPlayer();
 
-    if (p != NULL)
+    if (p != NULL) {
         p->deaths++;
+        GameLog("split: %s died in room %d (%d deaths)", GetPlayerDisplayName(p->index), gCurrentLevel, p->deaths);
+    }
 }
 
 static void SplitPresent(SpriteWorldPtr spriteWorldP)
@@ -1344,8 +1428,7 @@ static void DrawPlayerOverlay(Split *s, SplitPlayer *p, Uint32 now)
     DrawText(s->font, small, GetPlayerDisplayName(p->index), x0 + 8 * unit, y0 + 66 * unit, 1, rgb[0], rgb[1],
              rgb[2], 0.9f);
     if (s->mode == kSplitModeRace) {
-        elapsed = (p->status == kPlayerFinished) ? p->finishMs
-                                                 : now - s->startTicks + (Uint32)p->deaths * kDeathPenaltyMs;
+        elapsed = (p->status == kPlayerFinished) ? p->finishMs : now - s->startTicks + PenaltyMs(s, p);
         FormatRaceTime(timeText, sizeof(timeText), elapsed);
         if (p->deaths > 0)
             snprintf(text, sizeof(text), "%s  (+%ds)", timeText, p->deaths * (kDeathPenaltyMs / 1000));
@@ -1385,7 +1468,9 @@ static void DrawRemotePlayerStatus(Split *s, SplitPlayer *p, int line, Uint32 no
         FormatRaceTime(timeText, sizeof(timeText), p->finishMs);
         snprintf(text, sizeof(text), "%s finished in %s", GetPlayerDisplayName(p->index), timeText);
     } else if (p->status == kPlayerOut) {
-        snprintf(text, sizeof(text), p->left ? "%s left the game" : "%s is out of lives", GetPlayerDisplayName(p->index));
+        if (p->left)
+            return;             // (said among the chat lines: ChatNotice)
+        snprintf(text, sizeof(text), "%s is out of lives", GetPlayerDisplayName(p->index));
     } else if (s->mode == kSplitModeCoop) {
         return;                 // playing on: their view says the rest
     } else {
@@ -1396,7 +1481,8 @@ static void DrawRemotePlayerStatus(Split *s, SplitPlayer *p, int line, Uint32 no
              0, rgb[0], rgb[1], rgb[2], 0.95f);
 }
 
-static const char *kPauseChoices[] = { "Resume", "Quit to title" };
+static const char *kPauseChoices[] = { "Resume", "Options", "Quit to title" };
+#define kNumPauseChoices 3
 
 /// Bricks as big as the mansion's own walls look in the views.
 static float BrickSize(Split *s)
@@ -1553,7 +1639,7 @@ static void Compose(Split *s)
     if (s->end != kEndNone && s->end != kEndQuit && SDL_GetTicks() - s->endShownAt > 1500)
         DrawResults(s);
     else if (s->paused)
-        DrawMenu(s, "Paused", kPauseChoices, 2, 0);
+        DrawMenu(s, "Paused", kPauseChoices, kNumPauseChoices, 0);
 
     glColor4f(1, 1, 1, 1);
     SDL_GL_SwapWindow(gSpriteWorldP->mainWindow);
@@ -1576,9 +1662,48 @@ static void TogglePauseMenu(Split *s)
     } else {
         Uint32 pausedFor = SDL_GetTicks() - s->pausedAt;
         s->startTicks += pausedFor;
-        for (i = 0; i < s->numPlayers; i++)
+        for (i = 0; i < s->numPlayers; i++) {
             s->players[i].queueHead = s->players[i].queueTail;     // drop keys pressed meanwhile
-        ResumeMusic(false);
+            s->players[i].releaseKeys = true;                       // and nothing stays held
+        }
+        if (gMusicIsOn)             // (it may have been turned off, or on, in Options meanwhile)
+            ResumeMusic(false);
+    }
+}
+
+/// Whether split screen's pause menu (and the music) is paused on this computer.
+Boolean SplitPauseMenuIsOpen(void)
+{
+    return gSplit != NULL && gSplit->active && gSplit->paused;
+}
+
+/*  The pause menu's Options: the usual Options dialog over the whole window, while this computer's
+    games stay paused (on several computers the others play on). The Fun tab, which changes how the
+    game plays for everyone, is greyed out until the game is over (MMExtrasUI.c). */
+static void OpenOptions(Split *s)
+{
+    int i;
+    Boolean friendsOnly = s == NULL;        // testing aid: just the Friends screen
+
+    SWRect r;
+
+    if (friendsOnly)
+        s = gSplit;
+
+    pBindFramebuffer(GL_FRAMEBUFFER, 0);
+    glDisable(GL_SCISSOR_TEST);
+    glViewport(0, 0, s->windowW, s->windowH);
+    SWSetRect(&r, 0, 0, (short)s->windowW, (short)s->windowH);     // the whole window, not a player's view
+    gSpriteWorldP->slotTargetHeight = s->windowH;
+    SWSetSpriteWorldSlot(gSpriteWorldP, &r);
+    if (friendsOnly)
+        DoFriendsScreen();
+    else
+        MMDoOptionsDialog();
+    ResizeSplit(s);                 // (the window may have changed: full screen, stretching)
+    for (i = 0; i < s->numPlayers; i++) {
+        s->players[i].queueHead = s->players[i].queueTail;     // keys pressed in the dialog
+        s->players[i].releaseKeys = true;
     }
 }
 
@@ -1590,12 +1715,14 @@ static void HandlePauseInput(Split *s, int press)
         return;
     }
     if (press == kPadUp)
-        s->pauseChoice = (s->pauseChoice + 1) % 2;
+        s->pauseChoice = (s->pauseChoice + kNumPauseChoices - 1) % kNumPauseChoices;
     else if (press == kPadDown)
-        s->pauseChoice = (s->pauseChoice + 1) % 2;
+        s->pauseChoice = (s->pauseChoice + 1) % kNumPauseChoices;
     else if (press == kPadAccept) {
         if (s->pauseChoice == 0)
             TogglePauseMenu(s);
+        else if (s->pauseChoice == 1)
+            OpenOptions(s);
         else {
             TogglePauseMenu(s);
             s->end = kEndQuit;
@@ -1719,6 +1846,7 @@ static void ReleasePlayer(Split *s, SplitPlayer *p)
 static void EndSplit(Split *s)
 {
     int outcome = s->end < 0 ? -s->end : s->end, i;
+    Uint32 teamMs;
     SplitPlayer *first = &s->players[s->firstLocal];
 
     for (i = 0; i < s->numPlayers; i++)
@@ -1748,6 +1876,13 @@ static void EndSplit(Split *s)
         return;
     if (outcome == kEndTeamWon) {
         MMPauseGameTimer();
+            // the team's time is the first one out's, the same on every computer (each game's own
+            // clock stops while its player pauses)
+        for (i = 0, teamMs = 0; i < s->numPlayers; i++)
+            if (s->players[i].status == kPlayerFinished && (teamMs == 0 || s->players[i].finishMs < teamMs))
+                teamMs = s->players[i].finishMs;
+        if (teamMs > 0)
+            gTimeSpentInMansion = first->baseSeconds + (long)(teamMs / 1000);
         CleanUpAfterGame();
         DoBeatTheMansionScreen(false);
     } else if (outcome == kEndTeamLost) {
@@ -1787,8 +1922,7 @@ static void ExchangeWithOtherComputers(Split *s)
     st.status = (Uint8)me->status;
     st.deaths = (Uint8)(me->deaths > 255 ? 255 : me->deaths);
     st.place = (Uint8)me->place;
-    st.elapsedMs = me->status == kPlayerFinished ? me->finishMs
-                                                 : now - s->startTicks + (Uint32)me->deaths * kDeathPenaltyMs;
+    st.elapsedMs = me->status == kPlayerFinished ? me->finishMs : now - s->startTicks + PenaltyMs(s, me);
     st.runningRoom = RoomSyncLocalRoom(me->index);
     st.roomMs = RoomSyncLocalRoomMs(me->index);
     NetRaceSendState(&st);
@@ -1812,6 +1946,7 @@ static void ExchangeWithOtherComputers(Split *s)
             if (st.status == kPlayerFinished && them->status != kPlayerFinished) {
                 them->status = kPlayerFinished;
                 them->finishMs = st.elapsedMs;
+                GameLog("split: %s (other computer) finished, %u ms", GetPlayerDisplayName(i), (unsigned)st.elapsedMs);
                 them->place = st.place;
                 if (s->mode == kSplitModeCoop && s->end == kEndNone)
                     s->end = kEndTeamWon;       // someone got out: the team has won
@@ -1824,6 +1959,21 @@ static void ExchangeWithOtherComputers(Split *s)
         if (gone && them->status != kPlayerFinished && them->status != kPlayerOut) {
             them->status = kPlayerOut;
             them->left = true;
+                // the host's computer links everyone: without it, the other guests are out of
+                // reach, not gone (they play on by themselves too)
+            them->cutOff = i != 0 && NetLocalPlayer() != 0 && (NetPlayerLeft(0) || !NetIsConnected());
+            GameLog("split: %s %s", GetPlayerDisplayName(i), them->cutOff ? "is out of reach (the host left)"
+                                                                          : "left the game");
+            {       // said among the chat lines (the top of the view is for the game)
+                char notice[160];
+                if (them->cutOff)
+                    snprintf(notice, sizeof(notice), "%s is out of reach: the host linked you", GetPlayerDisplayName(i));
+                else if (i == 0 && NetLocalPlayer() != 0)
+                    snprintf(notice, sizeof(notice), "%s (the host) left the game", GetPlayerDisplayName(i));
+                else
+                    snprintf(notice, sizeof(notice), "%s left the game", GetPlayerDisplayName(i));
+                ChatNotice(notice);
+            }
             if (s->mode == kSplitModeCoop)
                 RoomSyncSetRemotePlayer(i, -1, 0);
         }
@@ -1853,6 +2003,13 @@ void SplitRunFrame(void)
     if (s->nextFrameAt < now - 100)
         s->nextFrameAt = now + kFrameMs;
     RouteEvents(s);
+    if (getenv("MM_DEBUG_SPLIT_FRIENDS") != NULL && SDL_GetTicks() - s->startTicks > 4000) {
+        static Boolean opened;      // testing aid: the Friends screen, as from the pause menu's Options
+        if (!opened) {
+            opened = true;
+            OpenOptions(NULL);
+        }
+    }
     if (s->network)
         ExchangeWithOtherComputers(s);
     if (s->end == kEndQuit || s->end < 0 || gQuitGame) {
@@ -1965,11 +2122,13 @@ static float Random01(void)
     return (float)(rand() % 1000) / 1000.0f;
 }
 
-/// Jack's dust is amber and gold; Henry's sparkles are emerald and cyan.
+/// Each character's trail: Jack's dust is amber and gold, Clover's leaf green, Ember's embers
+/// orange-red and they rise, Frost's frost pale lilac and white; Henry's sparkles are emerald and
+/// cyan and rise high.
 static void SpawnTrail(int character, float x, float y)
 {
     Particle *pt;
-    Boolean henry = character == kCharacterHenry || character == kCharacterHenry2;
+    Boolean henry = character == kCharacterHenry, light = Random01() < 0.5f;
 
     if (gNumParticles >= kMaxParticles)
         return;
@@ -1977,18 +2136,35 @@ static void SpawnTrail(int character, float x, float y)
     pt->x = x + (Random01() - 0.5f) * 10;
     pt->y = y - Random01() * 6;
     pt->vx = (Random01() - 0.5f) * 12;
-    pt->vy = henry ? -10 - Random01() * 18 : -4 - Random01() * 8;
+    pt->vy = henry ? -10 - Random01() * 18 : character == kCharacterEmber ? -8 - Random01() * 12 :
+             character == kCharacterFrost ? -2 - Random01() * 4 : -4 - Random01() * 8;
     pt->maxLife = pt->life = 0.5f + Random01() * 0.5f;
-    if (henry) {
-        Boolean cyan = Random01() < 0.5f;
-        pt->r = cyan ? 0.45f : 0.30f;
-        pt->g = 1.0f;
-        pt->b = cyan ? 1.0f : 0.60f;
-    } else {
-        Boolean gold = Random01() < 0.5f;
-        pt->r = 1.0f;
-        pt->g = gold ? 0.85f : 0.65f;
-        pt->b = gold ? 0.35f : 0.20f;
+    switch (character) {
+        case kCharacterHenry:
+            pt->r = light ? 0.45f : 0.30f;
+            pt->g = 1.0f;
+            pt->b = light ? 1.0f : 0.60f;
+            break;
+        case kCharacterClover:
+            pt->r = light ? 0.70f : 0.35f;
+            pt->g = 1.0f;
+            pt->b = light ? 0.45f : 0.25f;
+            break;
+        case kCharacterEmber:
+            pt->r = 1.0f;
+            pt->g = light ? 0.60f : 0.32f;
+            pt->b = light ? 0.20f : 0.10f;
+            break;
+        case kCharacterFrost:
+            pt->r = light ? 0.95f : 0.75f;
+            pt->g = light ? 0.95f : 0.72f;
+            pt->b = 1.0f;
+            break;
+        default:
+            pt->r = 1.0f;
+            pt->g = light ? 0.85f : 0.65f;
+            pt->b = light ? 0.35f : 0.20f;
+            break;
     }
 }
 

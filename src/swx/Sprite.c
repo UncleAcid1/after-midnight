@@ -95,6 +95,10 @@ void SWDisposeSprite(SpritePtr *deadSpritePP)
 {
     if (*deadSpritePP == NULL)
         return;
+        // out of its layer first: a freed sprite still linked in a layer's list (its memory
+        // then reused by another sprite) can make the list loop forever
+    if ((*deadSpritePP)->parentSpriteLayerP != NULL)
+        SWRemoveSprite(*deadSpritePP);
     if (gSWDeferDisposalDepth > 0) {
         SWDeferSpriteDisposal(*deadSpritePP);
         *deadSpritePP = NULL;
@@ -111,6 +115,8 @@ static void SWDisposeSpriteNow(SpritePtr *deadSpritePP)
 
     if (spriteP == NULL)
         return;
+    if (spriteP->parentSpriteLayerP != NULL)      // (re-added to a layer after it was disposed)
+        SWRemoveSprite(spriteP);
     for (i = 0; i < spriteP->numFrames; i++)
         lastFrameFreed = (SWBoolean)SWDisposeFrame(&spriteP->frameArray[i]);
     if (lastFrameFreed && spriteP->sharedSurface != NULL) {

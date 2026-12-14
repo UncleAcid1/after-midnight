@@ -171,6 +171,13 @@ Saves, profiles and settings live in `~/Library/Application Support/ActionSoft/M
 on macOS, and in `~/.local/share/ActionSoft/Midnight Mansion/` on Linux. More in
 **[docs/BUILDING.md](docs/BUILDING.md)**.
 
+### Windows (first test version)
+
+On GitHub, open the **Actions** tab, then the newest **Build** run with a green check, and
+download **After-Midnight-Windows-…** under **Artifacts**. Unzip it and run
+`Midnight Mansion HD.exe` in the `After Midnight` folder. Saves live in
+`%APPDATA%\ActionSoft\Midnight Mansion\`. This version is new and not yet fully tested.
+
 ### PS3
 
 *After Midnight* runs on a PS3 with custom firmware (it was made and tested on a PS3 Slim with

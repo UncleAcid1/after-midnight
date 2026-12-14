@@ -65,14 +65,47 @@ static unsigned long ElapsedMillisecs(unsigned long start)
     return SWGetMilliseconds(gSpriteWorldP) - start;
 }
 
+static void SetUpSharedMapScreen(void);
+static void ExitSharedMapScreen(Boolean returnToGame);
+
 // ---------------------------------------------------------------------------
 // Entering and running the map screen
+
+/// A game on several computers: what the map uses (loading rooms to draw them) doesn't use up
+/// the game's random numbers, which only one computer would have done.
+static Uint64 gRandomBeforeMap;
+
+/*  A game on several computers: the map never loads rooms to draw them. Loading a room (even
+    one put back afterwards) touches more of the game than can be put back reliably (floor
+    animations, tiles, the room's settings), and only the computer showing the map would do it.
+    Instead each room's picture is taken from the game itself, when the hero is in it (drawing
+    changes nothing), and the map keeps them; a room without one shows as a blank square. The
+    room's sprites and tiles stay where they are while the map is up. */
+static Boolean SharedMap(void)
+{
+    return NetGameActive();
+}
+
+#ifdef MM_PS3
+    #define kMaxSharedMapPictures   16      // (the PS3's memory)
+#else
+    #define kMaxSharedMapPictures   64
+#endif
+static Uint32 gMapPictureAge[kMapCacheSize], gMapPictureClock = 0;
+Boolean gTakingMapPicture = false;     ///< (no turn banner or notices in the picture)
 
 void SetUpInGameMapScreen(void)
 {
     unsigned long start;
     float frameTime;
     SWError err;
+
+    gRandomBeforeMap = SWGetRandomState();
+    NetDebugNote("map opens");
+    if (SharedMap()) {
+        SetUpSharedMapScreen();
+        return;
+    }
 
     InitMapCache();
     gUseOptimizedCaching = true;
@@ -547,6 +580,8 @@ Boolean AddMapRoomToCacheIfNecessary(short levelNumber, Boolean loadOnly)
     CallBackPtr callBack;
     Boolean added = false;
 
+    if (SharedMap())
+        return false;           // (only pictures taken from the game itself: SharedMap)
     if (FindRoomInMapCache(levelNumber) == -1) {
         gDoTrackTimeThisFrame = true;
         if (!loadOnly || lastLevelLoadedInAdvance != levelNumber) {
@@ -632,10 +667,32 @@ Boolean IsRoomInsideCurrentView(short levelNumber)
     return false;
 }
 
+/// A sleeping hero's "Zzz"s stay out of map pictures: hidden for the picture (show false), then
+/// as they were (show true, with what the first call kept).
+static void ShowZzzzForMapPicture(Boolean show, Boolean *visible, int max)
+{
+    SpritePtr spriteP;
+    int n = 0;
+
+    for (spriteP = SWGetNextSprite(gTopSpriteLayerP, NULL); spriteP != NULL && n < max;
+         spriteP = SWGetNextSprite(gTopSpriteLayerP, spriteP)) {
+        if (spriteP->userData != kZzzzSprite)
+            continue;
+        if (show) {
+            SWSetSpriteVisible(spriteP, visible[n]);
+        } else {
+            visible[n] = spriteP->isVisible;
+            SWSetSpriteVisible(spriteP, false);
+        }
+        n++;
+    }
+}
+
 /// Caches the current room as it looks now (without Jack, his halo or the FPS display).
 void UpdateCurRoomPreviewInMapCache(SpritePtr heroP, short levelNumber)
 {
     CallBackPtr callBack;
+    Boolean zzzz[16];
 
     if (heroP == NULL)
         heroP = GetHeroSprite();
@@ -649,7 +706,11 @@ void UpdateCurRoomPreviewInMapCache(SpritePtr heroP, short levelNumber)
     callBack = gSpriteWorldP->postEraseCallBack;
     SWSetPostEraseCallBack(gSpriteWorldP, NULL);
     SWSetTileLayersVisible(gSpriteWorldP, 0, 6, true);
+    ShowZzzzForMapPicture(false, zzzz, 16);
+    gTakingMapPicture = true;
     SWUpdateSpriteWorld(gSpriteWorldP, false);
+    gTakingMapPicture = false;
+    ShowZzzzForMapPicture(true, zzzz, 16);
     AddCurrentRoomToMapCache(levelNumber);
     SWSetSpriteWorldAutoScaling(gSpriteWorldP, true);
     SWSetTileLayersVisible(gSpriteWorldP, 0, 5, false);
@@ -671,10 +732,19 @@ Boolean AddCurrentRoomToMapCache(short levelNumber)
     index = FindRoomInMapCache(levelNumber);
     if (index != -1) {
         UpdateExistingRoomInMapCache(index);
+        gMapPictureAge[index] = ++gMapPictureClock;
         return true;
     }
-
-    if (gUseOptimizedCaching)
+    if (SharedMap() && calculateNumRoomsInMapCache() >= kMaxSharedMapPictures) {
+        short i, oldest = -1;       // (the picture taken longest ago makes way)
+        for (i = 0; i < kMapCacheSize; i++)
+            if (gMapLevelNumber[i] != -1 && gMapLevelNumber[i] != gCurrentLevel &&
+                (oldest == -1 || gMapPictureAge[i] < gMapPictureAge[oldest]))
+                oldest = i;
+        if (oldest != -1)
+            reuseIndex = oldest;
+    }
+    else if (gUseOptimizedCaching)
         reuseIndex = getIndexOfMapCachedRoomOutsideCurView();
     if (reuseIndex == -1) {
         index = FindEmptyMapCacheElement();
@@ -684,11 +754,13 @@ Boolean AddCurrentRoomToMapCache(short levelNumber)
         if (err == kNoError) {
             gMapLevelNumber[index] = levelNumber;
             gMapFrameArray[index] = frameP;
+            gMapPictureAge[index] = ++gMapPictureClock;
         }
     }
     else {
         SWUpdateFrameFromWorkArea(gSpriteWorldP, gMapFrameArray[reuseIndex], &gSpriteWorldP->visScrollRect);
         gMapLevelNumber[reuseIndex] = levelNumber;
+        gMapPictureAge[reuseIndex] = ++gMapPictureClock;
     }
     return err == kNoError;
 }
@@ -758,6 +830,155 @@ short GetMapRoomWidth(SWRect *rectP)
 short GetMapRoomHeight(SWRect *rectP)
 {
     return (short)((rectP->bottom - rectP->top) / gNumRoomsPerCol);
+}
+
+// ---------------------------------------------------------------------------
+// The map in a game on several computers (SharedMap)
+
+/// Draws the room once more as UpdateCurRoomPreviewInMapCache does (no hero, halo or notices) and
+/// lets take() have it while it's drawn, then puts back exactly what it hid or showed (a hero
+/// blinking after reappearing, say, stays as he was). Also for the mansion chooser's pictures.
+void RenderRoomForPicture(short levelNumber, void (*take)(short levelNumber))
+{
+    SpritePtr heroP = GetHeroSprite(), s;
+    CallBackPtr callBack;
+    Boolean heroWasVisible = false, haloVisible[8], fpsVisible[8], zzzz[16];
+    int n;
+
+    if (heroP == NULL)
+        heroP = SWGetNextSprite(gDeadHeroSpriteLayerP, NULL);
+    for (n = 0, s = NULL; n < 8 && (s = SWGetNextSprite(gHaloSpriteLayerP, s)) != NULL; n++)
+        haloVisible[n] = s->isVisible;
+    for (n = 0, s = NULL; n < 8 && (s = SWGetNextSprite(gFPSDisplaySpriteLayerP, s)) != NULL; n++)
+        fpsVisible[n] = s->isVisible;
+    SWSetSpritesInLayerVisible(gFPSDisplaySpriteLayerP, false);
+    SWSetSpritesInLayerVisible(gHaloSpriteLayerP, false);
+    if (heroP != NULL) {
+        heroWasVisible = heroP->isVisible;
+        SWSetSpriteVisible(heroP, false);
+    }
+    SWSetSpriteWorldAutoScaling(gSpriteWorldP, false);
+    callBack = gSpriteWorldP->postEraseCallBack;
+    SWSetPostEraseCallBack(gSpriteWorldP, NULL);
+    SWSetTileLayersVisible(gSpriteWorldP, 0, 6, true);
+    ShowZzzzForMapPicture(false, zzzz, 16);
+    gTakingMapPicture = true;
+    SWUpdateSpriteWorld(gSpriteWorldP, false);
+    gTakingMapPicture = false;
+    ShowZzzzForMapPicture(true, zzzz, 16);
+    take(levelNumber);
+    SWSetSpriteWorldAutoScaling(gSpriteWorldP, true);
+    SWSetTileLayersVisible(gSpriteWorldP, 0, 5, false);
+    SWSetPostEraseCallBack(gSpriteWorldP, callBack);
+    for (n = 0, s = NULL; n < 8 && (s = SWGetNextSprite(gHaloSpriteLayerP, s)) != NULL; n++)
+        SWSetSpriteVisible(s, haloVisible[n]);
+    for (n = 0, s = NULL; n < 8 && (s = SWGetNextSprite(gFPSDisplaySpriteLayerP, s)) != NULL; n++)
+        SWSetSpriteVisible(s, fpsVisible[n]);
+    if (heroP != NULL)
+        SWSetSpriteVisible(heroP, heroWasVisible);
+}
+
+static void KeepRoomPicture(short levelNumber)
+{
+    AddCurrentRoomToMapCache(levelNumber);
+}
+
+/// Between frames of a game on several computers: the first frame in a room takes its picture
+/// for the map. A new game forgets the last one's pictures.
+void MapNoteSharedRoom(void)
+{
+    static short lastLevel = -1;
+    static long lastFrame = 0;
+
+    if (!SharedMap() || gCurrentGameMode != kPlayingGameMode || gGameIsPaused || gSpriteWorldP == NULL)
+        return;
+    InitMapCache();
+    if ((long)gNumFrames < lastFrame) {         // (a new game)
+        DisposeAllMapCachedRooms();
+        lastLevel = -1;
+    }
+    lastFrame = (long)gNumFrames;
+    if (gCurrentLevel == lastLevel || gSWSkipDrawing)
+        return;
+    lastLevel = gCurrentLevel;
+    RenderRoomForPicture(gCurrentLevel, KeepRoomPicture);
+}
+
+/// SetUpInGameMapScreen in a game on several computers: the game's sprites and tiles stay put.
+static void SetUpSharedMapScreen(void)
+{
+    unsigned long start;
+    float frameTime;
+    short saveLevel = gCurrentLevel;
+
+    InitMapCache();
+    gUseOptimizedCaching = false;
+    gIsEnteringMapScreen = true;
+    CalculateMapBounds();
+    StopLoopingSounds();
+    SWSetSpriteLayersVisible(gBackgroundScreenSpriteLayerP, gBackgroundPictureSpriteLayerP, true);
+    saveTileBackgroundP = gSpriteWorldP->backgroundTileSpriteP;
+    gSpriteWorldP->backgroundTileSpriteP = NULL;
+    RenderRoomForPicture(gCurrentLevel, KeepRoomPicture);  // (the room as it is now)
+    averageFrameRate = 0;                       // (no rooms are loaded: nothing slows scrolling)
+
+    gCurrentScrollSpeed = 0;
+    gKeys[kKeyMap] = false;
+    MMFlushEvents();
+    gCurrentGameMode = kInGameMapMode;
+    UpdateMenuBar();
+    gSavedLevelNumber = gCurrentLevel;
+    lastLevelLoadedInAdvance = -1;
+    MMPaintRect(&gSpriteWorldP->worldRect, &gSDLBlackColor, 0xff);
+    KeepMusicPlaying();
+    if (gNumRoomsPerCol == 1)
+        gNumRoomsPerCol = 3;
+    ChangeStatsAreaForMapScreen();
+    ComputeMapRectForLevel(gCurrentLevel, &gMapScrollRect);
+    memcpy(gKeysCopy, gKeys, sizeof(gKeysCopy));
+    ResetKeys();
+    gTopPadding = gLeftPadding = gRightPadding = gBottomPadding = 0;
+    frameTime = 20.0f;
+    gJacksHeadTranslucency = 0;
+    numRoomsCanAddThisFrame = 0;
+    SetMapZoom(1.0f);
+    while (gCurMapZoom < 2.5f) {                // zoom out from Jack's room
+        start = SWGetMilliseconds(gSpriteWorldP);
+        SetMapZoom(((((2.5f - gCurMapZoom) / 2.0f + 1.8f) / 1000.0f) * frameTime + 1.0f) * gCurMapZoom);
+        DrawMapScreen();
+        gJacksHeadTranslucency = (unsigned short)(((gCurMapZoom - 1.0f) * 65535.0f) / 1.5f);
+        if (gCurMapZoom > 2.0f)
+            ProcessSDLEvents();
+        if ((gCurMapZoom > 2.0f && gKeys[kKeyLeft]) || gKeys[kKeyRight] || gKeys[kKeyUp] || gKeys[kKeyDown])
+            break;
+        frameTime = (float)ElapsedMillisecs(start);
+    }
+    gJacksHeadTranslucency = 0xffff;
+    millisecsLastFrame = SWGetMilliseconds(gSpriteWorldP);
+    gCurrentLevel = saveLevel;
+    gIsEnteringMapScreen = false;
+    gScrollIncrease = 0;
+    gMapMouseButtonIsDown = false;
+    MMSetCursorForSystem();
+}
+
+/// ExitInGameMapScreen in a game on several computers: the pictures are kept, and the game's
+/// room was never taken away, so there is nothing to put back.
+static void ExitSharedMapScreen(Boolean returnToGame)
+{
+    gCurrentLevel = gSavedLevelNumber;
+    SWSetRandomState(gRandomBeforeMap);         // (nothing should have used it; to be sure)
+    NetDebugNote("map closes");
+    gSpriteWorldP->backgroundTileSpriteP = saveTileBackgroundP;
+    saveTileBackgroundP = NULL;
+    ResetKeys();
+    if (returnToGame) {
+        SWSetSpriteLayersVisible(gBackgroundScreenSpriteLayerP, gBackgroundPictureSpriteLayerP, false);
+        averageFrameRate = -1;
+        gCurrentGameMode = kPlayingGameMode;
+        UpdateMenuBar();
+    }
+    MMShieldCursor();
 }
 
 // ---------------------------------------------------------------------------
@@ -855,12 +1076,19 @@ void ExitInGameMapScreen(Boolean returnToGame)
         SetMapZoom(1.0f);
     else
         DoZoomBackToGameEffect();
+    if (SharedMap()) {
+        ExitSharedMapScreen(returnToGame);
+        return;
+    }
     if (!gFasterInGameMap)
         DisposeAllMapCachedRooms();
     DisposeCurrentRoom(true);
     RestoreSpritesFromTempLayers(gSpriteWorldP);
     SWRestoreTileMaps(gSpriteWorldP);
     gCurrentLevel = gSavedLevelNumber;
+    if (NetGameActive())
+        SWSetRandomState(gRandomBeforeMap);
+    NetDebugNote("map closes");
     gSpriteWorldP->backgroundTileSpriteP = saveTileBackgroundP;
     saveTileBackgroundP = NULL;
     ResetKeys();

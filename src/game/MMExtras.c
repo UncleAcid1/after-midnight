@@ -439,10 +439,10 @@ static Boolean IsCurrentMansionLooted(void)
         fseek(file, 0, SEEK_SET);
         data = (unsigned char *)malloc((size_t)(size > 4 ? size : 4));
         if (data != NULL && fread(data, 1, (size_t)size, file) == (size_t)size && size >= 4) {
-            count = (long)SDL_SwapBE32(*(Uint32 *)data);
+            count = (long)MMReadBE32(data);
             for (i = 0; i < count && 4 + i * 0x16 + 0x16 <= size; i++) {
-                type = (short)SDL_SwapBE16(*(Uint16 *)(data + 4 + i * 0x16));
-                objectID = (Sint32)SDL_SwapBE32(*(Uint32 *)(data + 4 + i * 0x16 + 12));
+                type = (short)MMReadBE16(data + 4 + i * 0x16);
+                objectID = (Sint32)MMReadBE32(data + 4 + i * 0x16 + 12);
                 if (type >= 0x1e && type <= 0x2c && type != kSignObjectSprite && !IsObjectInArray(objectID)) {
                     looted = false;
                     break;
@@ -839,16 +839,16 @@ static void BurstConfetti(SpritePtr heroP)
         bitP->userData = kGoldSparkleSprite;
         GAME_SPRITE(bitP)->objectID = -1;
         SWAddSprite(gTopSpriteLayerP, bitP);
-        SWSetSpriteScaledFactor(bitP, GetRandomFloat(0.6f, 1.1f), GetRandomFloat(0.6f, 1.2f));
+        SWSetSpriteScaledFactor(bitP, GetCosmeticRandomFloat(0.6f, 1.1f), GetCosmeticRandomFloat(0.6f, 1.2f));
         SWSetSpriteColor(bitP, colors[i % 6][0], colors[i % 6][1], colors[i % 6][2]);
-        SWSetSpriteLocation(bitP, cx + GetRandomFloat(-6.0f, 6.0f), cy + GetRandomFloat(-10.0f, 6.0f));
-        angle = GetRandomFloat(-3.0f, -0.14f);
-        speed = GetRandomFloat(2.0f, 6.5f);
+        SWSetSpriteLocation(bitP, cx + GetCosmeticRandomFloat(-6.0f, 6.0f), cy + GetCosmeticRandomFloat(-10.0f, 6.0f));
+        angle = GetCosmeticRandomFloat(-3.0f, -0.14f);
+        speed = GetCosmeticRandomFloat(2.0f, 6.5f);
         SWSetSpriteMoveDelta(bitP, cosf(angle) * speed, sinf(angle) * speed - 1.0f);
         SWSetSpriteMoveProc(bitP, ConfettiMoveProc);
         SWSetSpriteMoveTime(bitP, 0);
-        MISC(bitP)->frameTimer = (short)GetRandom(70, 120);
-        bitP->miscFloat = GetRandomFloat(-14.0f, 14.0f);
+        MISC(bitP)->frameTimer = (short)GetCosmeticRandom(70, 120);
+        bitP->miscFloat = GetCosmeticRandomFloat(-14.0f, 14.0f);
     }
 }
 
@@ -876,21 +876,21 @@ static void BurstSmoke(SpritePtr heroP)
         puffP = NewPuffOfSmokeSprite();
         if (puffP == NULL)
             break;
-        scale = GetRandomFloat(0.55f, 1.1f);
+        scale = GetCosmeticRandomFloat(0.55f, 1.1f);
         SWSetSpriteScaledFactor(puffP, scale, scale);
             // plain grey, half see-through: a soft cloud rather than a blast
-        gray = (unsigned short)GetRandom(0x8000, 0xb000);
+        gray = (unsigned short)GetCosmeticRandom(0x8000, 0xb000);
         SWSetSpriteColor(puffP, gray, gray, gray);
-        SWSetSpriteTranslucencyLevel(puffP, (unsigned long)GetRandom(0x6000, 0x9000));
+        SWSetSpriteTranslucencyLevel(puffP, (unsigned long)GetCosmeticRandom(0x6000, 0x9000));
         SWCenterSpriteOverSprite(puffP, heroP);
-        SWOffsetSprite(puffP, GetRandomFloat(-6.0f, 6.0f), GetRandomFloat(-8.0f, 6.0f));
-        angle = GetRandomFloat(0.0f, 6.283f);
-        speed = GetRandomFloat(0.4f, 1.5f);
+        SWOffsetSprite(puffP, GetCosmeticRandomFloat(-6.0f, 6.0f), GetCosmeticRandomFloat(-8.0f, 6.0f));
+        angle = GetCosmeticRandomFloat(0.0f, 6.283f);
+        speed = GetCosmeticRandomFloat(0.4f, 1.5f);
         SWSetSpriteMoveDelta(puffP, cosf(angle) * speed, sinf(angle) * speed * 0.7f - 0.4f);
         SWSetSpriteMoveProc(puffP, SmokeMoveProc);
         SWSetSpriteMoveTime(puffP, 0);
-        puffP->miscFloat = GetRandomFloat(-1.5f, 1.5f);
-        MySetSpriteFrameTime(puffP, (short)GetRandom(110, 170));
+        puffP->miscFloat = GetCosmeticRandomFloat(-1.5f, 1.5f);
+        MySetSpriteFrameTime(puffP, (short)GetCosmeticRandom(110, 170));
         SWResetSpriteFrameTimer(gSpriteWorldP, puffP);
     }
 }

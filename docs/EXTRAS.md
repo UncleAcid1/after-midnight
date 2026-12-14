@@ -13,7 +13,7 @@ bottom corner.
 | Button | What it does |
 |---|---|
 | Multiplayer | The multiplayer screen (below): relay co-op, split screen co-op, races; on one computer or two |
-| Custom Mansions | The mansions in `Game Data Extras/Custom Mansions` plus the player's own custom mansions folder (a star marks beaten ones) |
+| Custom Mansions | The mansions in `Game Data Extras/Custom Mansions` plus the player's own custom mansions folder, as cards with a picture of each one's first room (a gold star marks beaten ones; R / Square-X shows its online records), in the style of Choose a Mansion |
 | Random Mansion | Dice roll through the same list, lands on one (R / X rolls again) |
 | Trophy Room | The current player's lifetime stats |
 
@@ -79,18 +79,49 @@ controller all work. **Add a player** asks for their controls (the keyboard, or 
 by name), then their profile; a player's controls field opens the same list. **Controllers...**
 opens the Controllers menu.
 
+**Choose a Mansion** (`MMMansionChooser.c`): in a game on the network or online, once everyone
+is in, the host chooses from cards, each with a picture of the mansion's first room: the games
+this group saved together (only theirs, each with a picture of where they left off, who played
+and when), the game's eleven mansions (Easy, Normal or Hard at the top; Tab or a controller's Y
+switches) and the custom mansions. The list scrolls with the mouse wheel, the arrow keys or the
+d-pad (it follows the chosen card), Page Up/Down or the shoulder buttons; clicking a card,
+Return or Cross chooses it. Back ends the game for everyone and goes back to the Multiplayer
+screen. It's drawn with the Players & Friends screen's kit (`MMUIKit.inc`).
+
+The pictures (`MMMansionPictures.c`) are taken from the game itself, like the map's: the first
+time a mansion is played on a computer, its first room is drawn once more without the hero
+between two frames and kept as a small JPEG in `Mansion Pictures` next to the preferences; in
+a game of several players the room they're in is kept too, and a save gets it as
+`<save>.jpg`. The game's mansions and the bundled custom ones come with pictures
+(`extras/Mansion Pictures`, made by `tools/make_mansion_pictures.sh` with the testing aids
+`MM_DEBUG_MANSION_PICTURES=<folder>`, `MM_DEBUG_QUIT_AFTER_PICTURE=1` and
+`MM_DEBUG_CUSTOM=<custom mansion>`, which starts a custom mansion). The PS3 can't read pictures
+back from the screen: it shows the bundled ones, and a mansion without one gets a drawn night
+sky. Split screen takes none.
+
 | Game | Players | Where |
 |---|---|---|
 | Co-op | 2-4 take turns | one computer, or two |
 | Arcade Split Screen | 2-4 at once, one shared mansion | split screen, or 2-4 computers |
 | Ghost Race | 2-4 at once, a race, each in their own copy of the mansion | split screen, or 2-4 computers |
 
-Characters: **Jack**, **Henry**, **Jack 2** and **Henry 2**; players 1-4 start as those, and
-anyone can pick any of them. Jack 2 (a darker Jack) and Henry 2 (Henry) are placeholders until
-they have their own art. Sprites: `extras/Sprites/playerN/` (N = 2 Henry, 3 Jack 2,
-4 Henry 2) holding `00128.png` (Jack's sheet), `00130.png` (save statue) and `00131.png`
-(caught in a web), the same sizes and layout as Jack's; drop new art over them. A missing file
-falls back to Henry's (for Henry 2), then to Jack's.
+Characters: each place has its own. Player 1 is **Jack**; players 2-4 are **Clover** (green
+shirt, yellow bandana), **Ember** (orange-red shirt, blue bandana) and **Frost** (white shirt,
+purple bandana): Jack's sprites with only the clothes recoloured, made by
+`tools/recolor_players.py` into `extras/Sprites/player2-4/`. The same on every computer.
+
+**Henry Malone** (by Thom Yorke, art still in progress) is an optional character: player 2 of a
+**2-player** game may play him instead of Clover. On the Multiplayer screen click player 2's
+character (or move to it and press Return / A / Cross). The choice is remembered
+(`character_2` in `Saves/Multiplayer.txt`); on a computer that joins someone else's game it
+says who you'd like to be if you're player 2 of two. 3- and 4-player games always use Clover.
+His art is in `extras/Sprites/henry/`; poses not drawn yet still show Jack.
+
+Each character folder holds `00128.png` (Jack's sheet), `00130.png` (save statue) and
+`00131.png` (caught in a web), the same sizes and layout as Jack's. A missing file falls back
+to Jack's. Name colours and trails: Jack amber and gold dust, Clover green, Ember rising
+orange embers, Frost pale lilac frost, Henry emerald and cyan sparkles. Testing aid:
+`MM_DEBUG_CHARACTER_2=4` with `MM_DEBUG_SPLIT=coop:2` makes player 2 Henry.
 
 In any multiplayer game a death bursts a cloud of smoke where the player fell (Options → Extras →
 Smoke in multiplayer turns it off) and tolls a bell at 40% volume: `extras/Sounds/bell.ogg`, `.wav` or `.mp3` (sound effects can be MP3 now).
@@ -140,12 +171,14 @@ from the keeper's (`src/game/MMRoomSync.c`), so the enemies follow the keeper's 
 secrets and the score are shared; treasure one player takes vanishes for the others with a puff
 of smoke; the status bars all show the team's items. Lives are each player's own: whoever runs
 out sits out (their view says so) and the others play on. Anyone reaching the exit wins it for
-the team; when everyone is out it's over.
+the team; when everyone is out it's over. Shields are each player's own: a shield one player picks up gives every player
+one, and a shield used is gone only for whoever used it. The save statue stands on the
+pedestal where the team saved last, in everyone's copy.
 
 **Ghost Race**: everyone plays their own copy of the mansion — a key turned or a switch
 flipped on your screen does nothing to anyone else's. Rivals in the same room show as ghosts,
-45% see-through and tinted (Jack's characters leave amber and gold dust, Henry's emerald and
-cyan sparkles), with their names above them; they can't touch anything of yours. Each view
+45% see-through and tinted (each character leaves their own trail: Jack gold dust, Clover green,
+Ember embers, Frost frost, Henry emerald and cyan sparkles), with their names above them; they can't touch anything of yours. Each view
 shows its race time; every life lost adds 15 seconds. Finishing shows your place; when everyone
 has finished (or run out of lives) the results are shown, fastest first.
 
@@ -206,14 +239,39 @@ players; the list shows how many are in each game).
 - **Host a public game**: listed for everyone. **Host a private game**: only your friends see it
   in their list; anyone else needs its code (`RAVEN-4821`), shown while you wait.
 - **Join with a code...**
-- **Friends**: your friend code, adding a friend by theirs, whether each friend is online and
-  hosting (join their game from there), and the people you played with lately (add them as
-  friends in one go). Friends are kept per profile in `Friends/<your ID>.txt`.
+- **Friends**: opens the Players & Friends screen: your friend code and picture, adding a friend
+  by theirs, whether each friend is online and hosting (a **Join** button goes straight into
+  their game), and the people you played with lately. Friends are kept per profile in
+  `Friends/<your ID>.txt`.
 - **Lobby server**: its address (`host:port`), kept in `Online.txt`; `MM_LOBBY=host:port`
   overrides it.
 
 Every player profile has a unique ID, made the first time it's needed (`Player IDs.txt`,
 `ABCD-EFGH-JKLM`): it's the profile's friend code, and what multiplayer saves are filed under.
+The computer has an ID too (`Machine ID.txt`, random, the same for every profile): the lobby's
+owner sees it, other players never do. The lobby keeps an account per computer, and a friend
+code can only be used online from its own computer. "This computer's ID" on the profile card
+shows it, makes a new one (after a warning that the lobby's account is erased) or takes an old
+computer's ID after a move (docs/ONLINE.md).
+
+### Online records
+
+When a mansion is beaten, the game's record (mansion, difficulty, way of playing, score, time,
+secrets, players) goes to the lobby server, and the Mansion Complete screen says what happened
+("Online leaderboard: 3rd place!", or why not). The server keeps the best 50 of each board: one
+mansion, one difficulty, one way of playing (alone, together in turns, or Arcade), highest score
+first, then the fastest time. In a game on several computers the host sends it for everyone
+(the others' screens say so). Only games played as shipped count: no cheat code or testing key,
+no testing aid (`MM_DEBUG_...`), no Fun setting that changes how the game plays, not a replay.
+A mansion is known by a hash of its rooms, so a changed copy of a mansion has a board of its
+own. Ghost Races aren't sent yet.
+
+**Seeing them** (`MMRecordsScreen.c`): on the **High Scores** screen, the "Online records" line
+under the table (click it, press **R**, or a controller's Triangle / Y) shows that mansion's
+board; on **Choose a Mansion**, **R** (or Square / X) on a mansion's card shows its board. The
+board has the top 10, with a tab for each way of playing that has records and buttons for the
+difficulty (Tab or Triangle / Y switches it, L1/R1 or LB/RB the way of playing). It needs the
+lobby: without it, it says it can't reach it.
 
 ### Chat
 
@@ -228,7 +286,8 @@ Multiplayer games are saved for the group that played them, never in a profile's
 games: in `Multiplayer Saves/<game>-<everyone's IDs>/`, with a `.txt` beside each save saying
 who played (name, character, share of the loot) and whose turn it was. A save is only offered
 when exactly the same people are together again, in the lobby of the same kind of game:
-**Continue "Falcon Manor Normal 3"** appears above Choose a mansion. Add or swap a player and it's
+**Continue "Falcon Manor Normal 3"** appears above Choose a mansion (on the network, the
+group's saves are the first cards of Choose a Mansion). Add or swap a player and it's
 gone (it comes back when the group does).
 
 - **Co-op on one computer**: the pedestal asks for a name as usual ("Save the team's game as").
@@ -250,24 +309,51 @@ gone (it comes back when the group does).
   saved", or "... without where Bob was" (his part didn't come in 8 seconds) or "(not on Bob's
   computer)". Continuing, the host sends the file before the game starts and each computer
   checks it.
+- **When someone leaves** an Arcade Split Screen or Ghost Race game on several computers (quits,
+  or their computer or connection goes), the others play on, and a line among the chat lines
+  says so ("Bob left the game"). The host's computer links everyone, so when the host goes the
+  guests carry on each by themselves ("Ann (the host) left the game", "Cat is out of reach: the
+  host linked you"); a save statue then saves the team's game on that computer alone ("Team game
+  saved on this computer"), with that player's place, and the group can continue it later with
+  whoever hosts. (Co-op on several computers takes turns, so there the others are asked whether
+  to go on alone or save and stop.)
 - Ghost Race games aren't saved (they're races), and multiplayer games can't be suspended.
 
 ## Testing aids
 
+**The test version** (`bash platform/macos/make_dmg.sh test` on a Mac, or `cmake -DMM_TEST_BUILD=ON`)
+keeps each run's logs in a folder of their own, `Test logs/<date and time>` next to the
+preferences: `log.txt` (what the game prints, and where it was if it crashes), and in a game on
+several computers `frames.txt` (each frame's state check) and `dump-a.txt` / `dump-b.txt`
+(everything that goes into it, the last one to two minutes; about 30 MB at most). When games get
+out of step, every player's folder from that run is needed to find out why.
+
 | Variable | Effect |
 |---|---|
 | `MM_DEBUG_START_ROOM=<resID>` | New games start in that room |
+| `MM_DEBUG_ROOMSYNC_LOG=1` | Arcade Split Screen: every 5 s, how many room snapshots were sent, received and applied, and how many sprites were in step or corrected (and by how far) |
+| `MM_DEBUG_ROOMSYNC_ALWAYS=1` | Arcade on several computers: apply every snapshot as it comes (the old behaviour), to compare |
+| `MM_DEBUG_LEADERBOARD=1` | With a lobby on this computer or the LAN: send online records even with testing aids on |
 | `MM_DEBUG_AUTOSTART=<n>` | Starts standard mansion n (0 Hint House, 1 Falcon Manor...) on Normal straight away |
 | `MM_DEBUG_SPLIT=<game>:<players>` | With it: `coop:2`, `race:4`, `relay:3`... (no profiles needed); `coop:2:pads` plays on controllers 1, 2... |
-| `MM_DEBUG_VIRTUAL_PADS=<n>` | n pretend controllers: pad 1 is J L I K (d-pad), U (A), O (B), H (X), Y (Y); pad 2 the number row 4 6 8 5, 7, 9, 3, 0 |
+| `MM_DEBUG_VIRTUAL_PADS=<n>` | n pretend controllers: pad 1 is J L I K (d-pad), U (A), O (B), H (X), Y (Y); pad 2 the number row 4 6 8 5, 7, 9, 3, 0; Shift-F1...F4 unplug and re-plug controller 1-4 |
 | `MM_DEBUG_LIVES=<n>` | Every game starts with n lives |
-| `MM_DEBUG_NET=host:<mode>` / `join:<address>` | With AUTOSTART, hosts a game on the network (mode 0 Co-op, 1 Ghost Race, 2 Arcade Split Screen); or joins one |
+| `MM_DEBUG_NET=host:<mode>` / `join:<address>[:<port>]` | With AUTOSTART, hosts a game on the network (mode 0 Co-op, 1 Ghost Race, 2 Arcade Split Screen); or joins one (a port other than 47474: a test proxy, a forwarded port) |
+| `MM_DEBUG_NET=host-online:<mode>` / `join-online:<ID or code>` | The same over the internet, through the lobby server (`MM_LOBBY` for a test one); the host plays mansion AUTOSTART (0 if not set) |
+| `MM_DEBUG_NET_LOG=<file>` | Co-op on several computers: each frame's number, game-state checksum, keys and player, to compare the computers' files |
+| `MM_DEBUG_CHECKSUM=1` | Co-op on several computers: every 60 frames, what goes into the checksum |
+| `MM_DEBUG_TOUR=<n>` | Every n game frames the hero moves to a neighbouring room (the same way on every computer in a shared game): with random keys, a quick test of every room |
+| `MM_DEBUG_CHECKSUM=all` | With `MM_DEBUG_NET_LOG`: writes every part of every frame's state check (and who took each random number, rooms loaded, the map) to `<log>.dump`, to find where computers differ |
+| `MM_DEBUG_FIND_SPRITE=<type>` | Lists the rooms of the mansion that have that sprite (101: save pedestals) |
+| `MM_DEBUG_PAD_LOG=1` | Logs every controller press: which controller, whose turn, whether it counted |
+| `MM_DEBUG_FRAMETIME=1` | Every 30 seconds, the rooms whose frames took longest to run and draw |
+| `MM_DEBUG_PROFILE=<name>` | Plays as that player profile (made if it doesn't exist) |
 | `MM_DEBUG_NET_START=<n>` | The host starts once n players are in |
 | `MM_DEBUG_NET_CONTINUE=1` | With `MM_DEBUG_NET=host:2` (or `host:0`): the host continues the group's newest Arcade Split Screen (or Co-op) save |
 | `MM_DEBUG_PROFILES=Ann,Bob` | With `MM_DEBUG_SPLIT`: the players' profiles (so saves have IDs) |
 | `MM_DEBUG_SPLIT_CONTINUE=1` | With `MM_DEBUG_PROFILES`: split screen continues those players' newest Arcade Split Screen save |
 | `MM_DEBUG_NO_ROOM_SYNC=1` | Arcade Split Screen: each player's copy of a room runs on its own (to compare) |
-| `MM_DEBUG_CHEATS=1` | F6 loses a life (in a game on several computers, on the one with the turn, and the others follow); in split screen F5/F6 player 1 finishes/dies, F7/F8 player 2, F9/F10, F11/F12 |
+| `MM_DEBUG_CHEATS=1` | F6 loses a life (in a game on several computers, on the one with the turn, and the others follow); in split screen F5/F6 player 1 finishes/dies, F7/F8 player 2, F9/F10, F11/F12; with Shift, that player picks up / uses up a shield; with Ctrl, uses a save statue |
 | `MM_OLD_MULTIPLAYER_DIALOG=1` | Multiplayer opens the old simple dialog instead of the screen |
 | `MM_DEBUG_PAD=1` | F5-F8 d-pad, F9 A, F10 B, F11 X, F12 Y (controller menus without a controller) |
 | `MM_LOBBY=<host:port>` | The lobby server for online play (instead of `Online.txt`) |

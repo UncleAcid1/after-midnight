@@ -527,6 +527,7 @@ int LoadSaveDataFromFile(SDL_RWops *file, float *heroHoriz, float *heroVert, Boo
     gNumSecretsFound = ReadLong(file);
     MyReadDataFromFile(file, 2, &gCurrentMansionNumber);
     MyReadDataFromFile(file, 1, &gDidCheat);
+    LeaderboardContinuedGame();         // (added by this version: the online leaderboard)
     MyReadDataFromFile(file, 1, &gCurrentlyInMansion);
     MyReadDataFromFile(file, 2, &gCurrentMusicIndex);
     gTimeSpentInMansion = ReadLong(file);

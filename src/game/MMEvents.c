@@ -24,15 +24,45 @@ static Boolean musicWasPlaying;
 
 Boolean gControllerHidesCursor = false;
 
+/*  A game on several computers: keys pressed or let go while a frame is being played (a fade
+    inside the frame reads events) wait for the next frame. The rest of the frame would otherwise
+    see them on this computer only: the player with the turn sent the keys as the frame began, and
+    a watcher's game takes them from that frame. (Not while a dialog is up, which waits for keys.) */
+static Boolean gHeldKeysPending = false;
+static Boolean gHeldKeys[sizeof(gKeys)], gHeldGamepad[sizeof(gGamepad)];
+
 void ProcessSDLEvents(void)
 {
     SDL_Event event;
+    Boolean hold, frameKeys[sizeof(gKeys)], frameGamepad[sizeof(gGamepad)];
 
+    NetKeepAlive();                     // a game on several computers: "still here" to the others
     if (SplitPumpPlayerEvents())        // split screen: this player's own input
         return;
+    hold = InSharedGameFrame() && !gDialogBoxIsOpen;
+    if (hold) {
+        memcpy(frameKeys, gKeys, sizeof(gKeys));
+        memcpy(frameGamepad, gGamepad, sizeof(gGamepad));
+        if (gHeldKeysPending) {         // (on from the last of these, still in this frame)
+            memcpy(gKeys, gHeldKeys, sizeof(gKeys));
+            memcpy(gGamepad, gHeldGamepad, sizeof(gGamepad));
+        }
+    } else if (gHeldKeysPending) {
+        memcpy(gKeys, gHeldKeys, sizeof(gKeys));
+        memcpy(gGamepad, gHeldGamepad, sizeof(gGamepad));
+        gHeldKeysPending = false;
+    }
     while (SDL_PollEvent(&event))
         MyHandleSDLEvent(&event);
     ControllerFrame();
+    if (hold && (memcmp(frameKeys, gKeys, sizeof(gKeys)) != 0 || memcmp(frameGamepad, gGamepad, sizeof(gGamepad)) != 0 ||
+                 gHeldKeysPending)) {
+        memcpy(gHeldKeys, gKeys, sizeof(gKeys));
+        memcpy(gHeldGamepad, gGamepad, sizeof(gGamepad));
+        memcpy(gKeys, frameKeys, sizeof(gKeys));
+        memcpy(gGamepad, frameGamepad, sizeof(gGamepad));
+        gHeldKeysPending = true;
+    }
     MMSyncHardwareCursor();
 }
 
@@ -109,7 +139,7 @@ static void HandleJoyButton(const SDL_JoyButtonEvent *e)
     if (e->button == 7 && e->state == SDL_PRESSED) {
         if (IsMapScreenActive())
             ExitInGameMapScreen(true);
-        else if (gCurrentGameMode == kPlayingGameMode)
+        else if (gCurrentGameMode == kPlayingGameMode && !MapOrPauseMustWait(false))
             SetUpInGameMapScreen();
     }
 
@@ -317,6 +347,11 @@ void SetStretchToFit(SWBoolean stretchToFit)
     gStretchToFit = stretchToFit;
 }
 
+MMEventCallbackPtr GetMMEventCallback(void)
+{
+    return gMMEventCallback;
+}
+
 Boolean HasMMEventCallback(void)
 {
     return gMMEventCallback != NULL;
@@ -412,10 +447,14 @@ Boolean HandleKeyUpDownEvent(int scancode, SDL_Keycode sym, Boolean isDown, Bool
         // testing aid (MM_DEBUG_CHEATS): F6 loses a life
     if (sym == SDLK_F6 && isDown && gCurrentGameMode == kPlayingGameMode && getenv("MM_DEBUG_CHEATS") != NULL &&
         GetHeroSprite() != NULL && !HERO(GetHeroSprite())->isDead) {
-        if (NetGameActive() && NetIsFollower())
-            return true;                // only the player with the turn; it goes to the others too
+        if (NetGameActive()) {
+                // only the player with the turn; every computer applies it as the next frame
+                // starts (NetFrameBegin), so they all lose the life at the same moment
+            if (!NetIsFollower())
+                NetRecordEvent(kNetEventDebugKill, true);
+            return true;
+        }
         KillHero(GetHeroSprite());
-        NetRecordEvent(kNetEventDebugKill, true);
         return true;
     }
 
@@ -440,6 +479,10 @@ Boolean HandleKeyUpDownEvent(int scancode, SDL_Keycode sym, Boolean isDown, Bool
     if (gDialogBoxIsOpen)
         return false;
 
+        // the High Scores screen: R opens the online records (added by this version)
+    if (isDown && sym == SDLK_r && gCurrentGameMode == kHighScoresScreenMode && !gCustomDialogIsVisible)
+        gOpenOnlineRecords = true;
+
         // typing a cheat code while paused
     if (gGameIsPaused && isDown && ((sym > 0x60 && scancode < 0x7b) || sym == SDLK_SPACE))
         AddKeyToCheatCodeCache(sym);
@@ -460,7 +503,7 @@ Boolean HandleKeyUpDownEvent(int scancode, SDL_Keycode sym, Boolean isDown, Bool
                     return true;
                 }
             } else if (gCurrentGameMode == kPlayingGameMode && gKeyPrefs.primaryKeys[8] == scancode &&
-                       !gCustomDialogIsVisible) {
+                       !gCustomDialogIsVisible && !MapOrPauseMustWait(false)) {
                 SetUpInGameMapScreen();
             }
         }
@@ -715,6 +758,7 @@ void ResetKeys(void)
     gKeys[kKeyZoomOut] = false;
     memcpy(gGamepad, gKeys, 11);
     gEscapeKey = false;
+    gHeldKeysPending = false;
 }
 
 void ToggleFullscreen(void)
@@ -748,7 +792,11 @@ void ToggleFullscreen(void)
 
 void ToggleMusic(void)
 {
-    if (!gGameIsPaused) {
+    if (SplitPauseMenuIsOpen()) {
+            // split screen's pause menu has the music paused: closing it resumes the music if
+            // it's on (MMSplit.c)
+        gMusicIsOn = !gMusicIsOn;
+    } else if (!gGameIsPaused) {
         if (!IsMusicPlaying()) {
             ResumeMusic(true);
             gMusicIsOn = true;

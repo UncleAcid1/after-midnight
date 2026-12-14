@@ -369,7 +369,7 @@ void HandleReadingSignCallback(void)
     SWProcessSpriteWorld(gSpriteWorldP);
     SWAnimateSpriteWorld(gSpriteWorldP);
         // two computers: the sign closes after a frame on both
-    if (gReadingSignWasDismissed && (!NetGameActive() || gSpriteWorldP->frameHasOccurred))
+    if (gReadingSignWasDismissed && (!NetGameActive() || SWGameFrameOccurred(gSpriteWorldP)))
         ExitSignReadingIfPossible();
 }
 
@@ -708,6 +708,7 @@ void GetObject(SpritePtr spriteP)
             gotIt = AddItemToStats(kShieldItem);
             if (gotIt) {
                 gObjects.counts[kShieldItem]++;
+                CoopShieldPickedUp();
                 WriteCStringToFile("Got shield.\r");
             }
             break;

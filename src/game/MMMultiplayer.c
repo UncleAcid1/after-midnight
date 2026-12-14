@@ -30,9 +30,12 @@ typedef struct Multiplayer {
     long    scoreAtTurnStart;
     Uint32  bannerStart;            ///< "Henry's turn!" fades out from here
     int     input[kMaxPlayers];     ///< co-op on one computer: each player's controls (kSplitInput...)
+    Boolean gone[kMaxPlayers];      ///< left the game (on several computers): no more turns
+    char    notice[160];            ///< "Bob left - 2 players remain", shown for a few seconds
+    Uint32  noticeStart;
 } Multiplayer;
 
-static Multiplayer gMulti = { 1, 0, { "" }, { 0, 1, 2, 3 }, false, { 0 }, 0, 0, { 0 } };
+static Multiplayer gMulti = { 1, 0, { "" }, { 0, 1, 2, 3 }, false, { 0 }, 0, 0, { 0 }, { false }, "", 0 };
 static PlayerSprites gPlayerSprites[kNumCharacters];     ///< by character
 
 /// Spiders holding a player in their web: which player it was, so it looks right when the
@@ -40,8 +43,12 @@ static PlayerSprites gPlayerSprites[kNumCharacters];     ///< by character
 static struct { Sint32 objectID; short player; } gWebVictims[64];
 static int gNumWebVictims = 0;
 
-/// Jack 2 and Henry 2 are placeholders (darker Jack, and Henry's sprites) until their own art exists.
-static const char *kCharacterNames[kNumCharacters] = { "Jack", "Henry", "Jack 2", "Henry 2" };
+static const char *kCharacterNames[kNumCharacters] = { "Jack", "Clover", "Ember", "Frost", "Henry" };
+/// Their sprites, in extras/Sprites/<folder>/ (NULL: Jack's own, from the game data).
+static const char *kCharacterFolders[kNumCharacters] = { NULL, "player2", "player3", "player4", "henry" };
+
+/// On this computer: who player 2 would rather be, when a 2-player game lets them choose.
+static int gPreferredCharacter = kCharacterClover;
 
 int GetNumPlayers(void)
 {
@@ -59,7 +66,57 @@ Boolean IsRelayGame(void)
     return gMulti.numPlayers > 1 && !gMulti.split;
 }
 
-/// Sets who plays (from the multiplayer screen). profiles may be NULL to keep them.
+/// Each place has its own character: player 1 Jack, players 2-4 Clover, Ember and Frost (Jack's
+/// sprites recoloured, extras/Sprites/player2-4).
+static int SlotCharacter(int player)
+{
+    return player >= 0 && player < kNumPlaceCharacters ? player : kCharacterJack;
+}
+
+/// The characters a place may play, its own first; returns how many. Player 2 of a 2-player game
+/// may be Henry instead. (More optional characters can join the list here.)
+int PlaceCharacterChoices(int player, int numPlayers, int *choices)
+{
+    int n = 0;
+
+    choices[n++] = SlotCharacter(player);
+    if (player == 1 && numPlayers == 2)
+        choices[n++] = kCharacterHenry;
+    return n;
+}
+
+/// The character a place plays: the one wanted if the place may play it, else the place's own.
+/// The same on every computer (the host's roster and saved games go through here too).
+int ResolvePlaceCharacter(int player, int numPlayers, int wanted)
+{
+    int choices[kNumCharacters], n = PlaceCharacterChoices(player, numPlayers, choices), i;
+
+    for (i = 0; i < n; i++)
+        if (choices[i] == wanted)
+            return wanted;
+    return choices[0];
+}
+
+int GetPreferredCharacter(void)
+{
+    return gPreferredCharacter;
+}
+
+/// Player 2's choice on this computer: used for player 2 of a game here, and asked for when this
+/// computer joins someone else's 2-player game.
+void SetPreferredCharacter(int character)
+{
+    if (character >= 0 && character < kNumCharacters)
+        gPreferredCharacter = character;
+}
+
+const char *GetCharacterSpriteFolder(int character)
+{
+    return character > 0 && character < kNumCharacters ? kCharacterFolders[character] : NULL;
+}
+
+/// Sets who plays (from the multiplayer screen). profiles may be NULL to keep them; characters
+/// (may be NULL) are what each place would like to be (see ResolvePlaceCharacter).
 void SetMultiplayerPlayers(int numPlayers, char profiles[][64], const int *characters, Boolean split)
 {
     int p, n = numPlayers < 1 ? 1 : numPlayers > kMaxPlayers ? kMaxPlayers : numPlayers;
@@ -71,8 +128,7 @@ void SetMultiplayerPlayers(int numPlayers, char profiles[][64], const int *chara
     for (p = 0; p < n; p++) {
         if (profiles != NULL)
             snprintf(gMulti.profiles[p], sizeof(gMulti.profiles[p]), "%s", profiles[p]);
-        if (characters != NULL && characters[p] >= 0 && characters[p] < kNumCharacters)
-            gMulti.character[p] = characters[p];
+        gMulti.character[p] = ResolvePlaceCharacter(p, n, characters != NULL ? characters[p] : SlotCharacter(p));
         if (p > 0)
             LoadLifetimeStats((short)p, gMulti.profiles[p]);
     }
@@ -102,12 +158,13 @@ int GetActivePlayer(void)
     return gMulti.active;
 }
 
-/// Each character's colour for names, trails and map heads: Jack amber, Henry emerald, Jack 2
-/// orange, Henry 2 cyan.
+/// Each character's colour for names, trails and map heads: Jack amber, Clover leaf green, Ember
+/// orange-red, Frost pale lilac, Henry emerald.
 const float *GetCharacterColor(int character)
 {
     static const float colors[kNumCharacters][3] = {
-        { 1.00f, 0.82f, 0.35f }, { 0.45f, 1.00f, 0.80f }, { 1.00f, 0.62f, 0.30f }, { 0.50f, 0.85f, 1.00f }
+        { 1.00f, 0.82f, 0.35f }, { 0.55f, 0.95f, 0.40f }, { 1.00f, 0.52f, 0.30f }, { 0.82f, 0.80f, 1.00f },
+        { 0.45f, 1.00f, 0.80f }
     };
     return colors[character >= 0 && character < kNumCharacters ? character : 0];
 }
@@ -167,26 +224,26 @@ void SetSinglePlayer(void)
 // ---------------------------------------------------------------------------
 // Sprites
 
-/// A character's sprite file: its own, then (for Henry 2) Henry's; NULL means use Jack's.
+/// A character's sprite file; NULL means use Jack's.
 static const char *CharacterSpritePath(int character, const char *file)
 {
     char rel[200];
-    const char *path;
-    int c;
+    const char *folder = GetCharacterSpriteFolder(character);
 
-    for (c = character; c >= 1; c = (c == kCharacterHenry2) ? kCharacterHenry : 0) {
-        snprintf(rel, sizeof(rel), "Sprites/player%d/%s", c + 1, file);
-        path = GetExtrasFilePath(rel);
-        if (path != NULL)
-            return path;
-    }
-    return NULL;
+    if (folder == NULL)
+        return NULL;
+    snprintf(rel, sizeof(rel), "Sprites/%s/%s", folder, file);
+    return GetExtrasFilePath(rel);
 }
 
 static void LoadCharacterSprites(int character)
 {
-    PlayerSprites *set = &gPlayerSprites[character];
+    PlayerSprites *set;
     const char *path;
+
+    if (character < 0 || character >= kNumCharacters)
+        character = kCharacterJack;
+    set = &gPlayerSprites[character];
 
     if (set->loaded)
         return;
@@ -335,7 +392,7 @@ void MultiplayerSetNetworkPlayers(void)
     gMulti.split = false;
     for (p = 0; p < gMulti.numPlayers; p++) {
         snprintf(gMulti.profiles[p], sizeof(gMulti.profiles[p]), "%s", NetPlayerName(p));
-        gMulti.character[p] = NetPlayerCharacter(p);
+        gMulti.character[p] = ResolvePlaceCharacter(p, gMulti.numPlayers, NetPlayerCharacter(p));
     }
 }
 
@@ -384,8 +441,11 @@ void MultiplayerGameStarted(void)
     int i;
 
     NetGameStarted();       // two computers: the host tells the other which mansion, and the seed
-    for (i = 0; i < kMaxPlayers; i++)
+    for (i = 0; i < kMaxPlayers; i++) {
         gMulti.loot[i] = 0;
+        gMulti.gone[i] = false;
+    }
+    gMulti.notice[0] = 0;
     gMulti.active = 0;
     gActivePlayer = 0;
     gMulti.scoreAtTurnStart = gScore;
@@ -438,8 +498,6 @@ int MultiplayerContinueSave(const char *path)
         for (i = 0; i < info.numPlayers; i++)
             if (strcmp(info.ids[i], ids[p]) == 0) {
                 gMulti.loot[p] = info.loot[i];
-                if (info.characters[i] >= 0 && info.characters[i] < kNumCharacters)
-                    gMulti.character[p] = info.characters[i];
             }
         if (strcmp(ids[p], info.turnID) == 0)
             active = p;
@@ -469,13 +527,63 @@ static void CreditLoot(void)
     gMulti.scoreAtTurnStart = gScore;
 }
 
+/// How many players are still in the game.
+int MultiplayerPlayersRemaining(void)
+{
+    int p, n = 0;
+
+    for (p = 0; p < gMulti.numPlayers; p++)
+        if (!gMulti.gone[p])
+            n++;
+    return n;
+}
+
+Boolean MultiplayerPlayerIsGone(int player)
+{
+    return player >= 0 && player < kMaxPlayers && gMulti.gone[player];
+}
+
+/*  A player left a game on several computers (every computer calls this at the same frame, so
+    the games stay alike). Their share of the loot stays. If it was their turn, the next player
+    takes over where the hero last stood safely, as after a death, but no life is lost. */
+void MultiplayerPlayerLeft(int player)
+{
+    SpritePtr heroP = GetHeroSprite();
+    int remain;
+
+    if (player < 0 || player >= gMulti.numPlayers || gMulti.gone[player])
+        return;
+    if (player == gMulti.active)
+        CreditLoot();
+    gMulti.gone[player] = true;
+    remain = MultiplayerPlayersRemaining();
+    snprintf(gMulti.notice, sizeof(gMulti.notice), "%s left - %d player%s remain%s", GetPlayerDisplayName(player),
+             remain, remain == 1 ? "" : "s", remain == 1 ? "s" : "");
+    gMulti.noticeStart = SDL_GetTicks();
+    printf("Multiplayer: %s\n", gMulti.notice);
+    if (player != gMulti.active || remain == 0)
+        return;
+    if (gCurrentGameMode == kReadingSignMode)
+        ApplyMovieEvent(0x2e, true);        // (their sign closes: kMovieSignDismissed)
+    if (heroP != NULL && !HERO(heroP)->isDead && !gRestartLevel) {
+        if (HERO(heroP)->attachedSpriteP != NULL)
+            SWRemoveSpriteFromAnimation(HERO(heroP)->attachedSpriteP, true);
+        SWRemoveSpriteFromAnimation(heroP, true);
+        gKeepLifeOnRestart = true;          // (RestartLevel: no life lost, the next player comes in)
+        gRestartLevel = true;
+    }
+        // (otherwise the hero is dying, or already on the way back for the next player)
+}
+
 /// Jack died: the next player's turn. Called just before the hero reappears.
 void MultiplayerNextTurn(void)
 {
     if (!IsRelayGame())
         return;
     CreditLoot();
-    gMulti.active = (gMulti.active + 1) % gMulti.numPlayers;
+    do      // (not to someone who has left)
+        gMulti.active = (gMulti.active + 1) % gMulti.numPlayers;
+    while (gMulti.gone[gMulti.active] && MultiplayerPlayersRemaining() > 0);
     gActivePlayer = (short)gMulti.active;
     ControllerTurnChanged();        // the last player's buttons aren't held by the next one
     UsePlayerSprites(gMulti.active);
@@ -647,7 +755,7 @@ static void DrawLabel(SpritePtr textP, const char *text, short left, short top, 
     SWTextSpriteDrawProc(textP, textP->curFrameP, 0, 0);
 }
 
-/// The status bar: "Player 2" right above the score.
+/// The status bar: "Player 2" under "Score:" (above the score it covered the last digits).
 void MultiplayerDrawStatusBar(SpriteWorldPtr w)
 {
     static const unsigned char gold[3] = { 0xf4, 0xe0, 0x7a };
@@ -660,7 +768,7 @@ void MultiplayerDrawStatusBar(SpriteWorldPtr w)
     if (labelP == NULL)
         labelP = MakeLabel("BlackChancery", 11, gold);
     snprintf(text, sizeof(text), "Player %d", gMulti.active + 1);
-    DrawLabel(labelP, text, 480, 0, 632, 12, 1, 0xffff);
+    DrawLabel(labelP, text, 436, 21, 498, 33, 1, 0xffff);
 }
 
 /// The play area: "It is Henry's turn" at the bottom right, and a banner after a turn changes.
@@ -677,7 +785,7 @@ void MultiplayerDrawPlayArea(SpriteWorldPtr w)
     short width = w->visScrollRect.right - w->visScrollRect.left;
     short height = w->visScrollRect.bottom - w->visScrollRect.top;
 
-    if (!IsRelayGame() || gCurrentGameMode != kPlayingGameMode || gBeatTheMansion || gGameOver)
+    if (!IsRelayGame() || gCurrentGameMode != kPlayingGameMode || gBeatTheMansion || gGameOver || gTakingMapPicture)
         return;
     if (turnP != NULL && turnIsLarge != gExtras.largeText) {        // "Larger text" changed
         SWDisposeSprite(&turnP);
@@ -691,12 +799,23 @@ void MultiplayerDrawPlayArea(SpriteWorldPtr w)
         bannerP = MakeLabel("Action Man", 30, yellow);
     who = GetPlayerDisplayName(gMulti.active);
     if (NetIsWaitingLong())
-        snprintf(text, sizeof(text), "Waiting for %s...", who);
+        snprintf(text, sizeof(text), "Waiting for %s%s...", who,
+                 NetPlayerStatus(gMulti.active) == kStatusInOptions ? " (in Options)" :
+                 NetPlayerStatus(gMulti.active) == kStatusPaused ? " (paused)" : "");
     else
         snprintf(text, sizeof(text), "It is %s's turn", who);
     DrawLabel(turnP, text, 0, (short)(height - (turnIsLarge ? 22 : 14)), (short)(width - 6), (short)(height - 4), 1,
               0xd000);
 
+    if (gMulti.notice[0] != 0 && SDL_GetTicks() - gMulti.noticeStart < 5000) {
+        static SpritePtr noticeP = NULL;
+        static const unsigned char orange[3] = { 0xff, 0xc0, 0x60 };
+        Uint32 shown = SDL_GetTicks() - gMulti.noticeStart;
+        if (noticeP == NULL)
+            noticeP = MakeLabel("Action Man", 15, orange);
+        DrawLabel(noticeP, gMulti.notice, 0, 6, width, 26, 2,
+                  shown < 4000 ? 0xffff : (unsigned long)(0xffff * (5000 - shown) / 1000));
+    }
     elapsed = SDL_GetTicks() - gMulti.bannerStart;
     if (elapsed < 2600) {
         alpha = elapsed < 2000 ? 0xffff : (unsigned long)(0xffff * (2600 - elapsed) / 600);

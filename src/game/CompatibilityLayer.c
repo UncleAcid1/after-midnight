@@ -879,3 +879,13 @@ void SetUpMenuBar(void) {}
 void OpenGameSupportFiles(void) {}
 void StartUpEditor(void) {}
 void ExitToEditor(void) {}
+
+/// Whether a name read from that folder is an ordinary file (not a folder).
+Boolean MMIsFileInFolder(const char *folder, const char *name)
+{
+    char path[1200];
+    struct stat info;
+
+    snprintf(path, sizeof(path), "%s/%s", folder, name);
+    return stat(path, &info) == 0 && S_ISREG(info.st_mode);
+}

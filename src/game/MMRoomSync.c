@@ -22,12 +22,17 @@
  */
 
 #include <stddef.h>
+#include <time.h>
+#include <sys/time.h>
 #include "MMGame.h"
 #include "MMProtos.h"
 #include "MMProcTable.h"
 
 #define kSendEvery      3       ///< frames between the snapshots sent to other computers
 #define kMaxAge         30      ///< frames a snapshot from another computer stays good
+#define kHistoryFrames  30      ///< frames of this game's room kept to compare another computer's snapshot with
+#define kSameKeeperMs   1000    ///< players who came into a room this close together: the first player keeps it
+#define kResinceMs      500     ///< a remote player's time in a room is only re-estimated when it's this far off
 
 // ---------------------------------------------------------------------------
 // Procs by number
@@ -203,6 +208,7 @@ static void ReadFields(SpritePtr spriteP, const SyncField *f, const Uint8 *in)
 
 #define kMaxSyncSprites 96
 #define kMaxSyncBytes   128
+#define kSnapHeader     60      ///< bytes of a sprite in a kMsgRoomSnap before its fields
 
 typedef struct SyncSprite {
     Sint32  objectID;
@@ -214,6 +220,9 @@ typedef struct SyncSprite {
     Uint32  translucency;
     Uint16  moveProc, frameProc;
     Uint8   visible, flipped, numBytes, unused;
+    float   moveDX, moveDY;         ///< its speed (a fish's jump, a platform's way): without it a
+                                    ///< sprite put where the keeper has it drifted off again
+    Sint32  firstFrame, lastFrame;  ///< the frames it's going through
     Uint8   bytes[kMaxSyncBytes];   ///< the kind's fields (WriteFields)
 } SyncSprite;
 
@@ -221,6 +230,7 @@ typedef struct RoomSnapshot {
     short       room;           ///< level number, -1 none
     Uint32      frame;          ///< when it was taken (or arrived)
     Uint32      serial;         ///< a new one each time
+    Boolean     remote;         ///< from another computer (late by the network's delay)
     int         count;
     SyncSprite  sprites[kMaxSyncSprites];
 } RoomSnapshot;
@@ -229,7 +239,7 @@ typedef struct RoomSyncState {
     Uint32      frame;
     struct {
         short   room;           ///< the room this player's game is running, -1 none
-        Uint32  since;          ///< frame they came in
+        Uint32  since;          ///< when they came in (SDL_GetTicks: computers' frame counts drift apart)
     } players[kMaxPlayers];
     RoomSnapshot snapshots[kMaxPlayers];    ///< each keeper's room
     Uint32      serial;
@@ -278,6 +288,8 @@ static Boolean RunningRoom(void)
 
 /// Who keeps a room: of the players running it, the one there longest (within a second of
 /// each other, the first player: computers hear of each other a little late, and must agree).
+/// In milliseconds, not frames: a computer that falls behind skips frames, and counting them
+/// made the computers disagree after a while (both kept the room, and corrected each other).
 static int KeeperOf(short room)
 {
     int i, keeper = -1;
@@ -285,7 +297,7 @@ static int KeeperOf(short room)
     for (i = 0; i < kMaxPlayers; i++) {
         if (gSync.players[i].room != room)
             continue;
-        if (keeper < 0 || (Sint32)(gSync.players[i].since - gSync.players[keeper].since) < -60)
+        if (keeper < 0 || (Sint32)(gSync.players[i].since - gSync.players[keeper].since) < -kSameKeeperMs)
             keeper = i;
     }
     return keeper;
@@ -308,6 +320,10 @@ static void TakeSprite(SpritePtr spriteP, const SyncKind *kind, SyncSprite *out)
     out->frameProc = FrameProcNumber(spriteP->frameChangeProc);
     out->visible = spriteP->isVisible ? 1 : 0;
     out->flipped = spriteP->drawData->flippedHorizontal ? 1 : 0;
+    out->moveDX = spriteP->drawData->horizMoveDelta;
+    out->moveDY = spriteP->drawData->vertMoveDelta;
+    out->firstFrame = (Sint32)spriteP->firstFrameIndex;
+    out->lastFrame = (Sint32)spriteP->lastFrameIndex;
     out->numBytes = (Uint8)WriteFields(spriteP, kind->fields, out->bytes, kMaxSyncBytes);
 }
 
@@ -323,6 +339,7 @@ static void TakeSnapshot(RoomSnapshot *snap)
     const SyncKind *kind;
 
     snap->room = gCurrentLevel;
+    snap->remote = false;
     snap->frame = gSync.frame;
     snap->serial = ++gSync.serial;
     snap->count = 0;
@@ -339,9 +356,153 @@ static void TakeSnapshot(RoomSnapshot *snap)
     }
 }
 
-static void ApplySprite(SpritePtr spriteP, const SyncKind *kind, const SyncSprite *in, SpritePtr heroP)
+/// Where this game had the room's sprites in its last frames (on several computers, while
+/// someone else keeps the room): one player's game's own, like every global (MMSplit.c).
+typedef struct HistorySprite {
+    Sint32  objectID;
+    Sint16  x, y;
+    Sint16  frame;
+    Uint8   moveProc, visible;
+    Sint8   dirH, dirV;         ///< which way it was going (-1, 0, +1)
+    Uint8   flipped, unused;
+} HistorySprite;
+
+/// -1, 0 or +1: which way a speed goes.
+static Sint8 Direction(float delta)
+{
+    return (Sint8)(delta > 0.001f ? 1 : delta < -0.001f ? -1 : 0);
+}
+
+static struct {
+    short           room;
+    int             next, filled;
+    Uint8           counts[kHistoryFrames];
+    HistorySprite   sprites[kHistoryFrames][kMaxSyncSprites];
+} gHistory;
+
+static Boolean CorrectEveryTime(void)
+{
+    static int always = -1;
+
+    if (always < 0)     // testing aid: take every snapshot as it comes, as before
+        always = getenv("MM_DEBUG_ROOMSYNC_ALWAYS") != NULL;
+    return always != 0;
+}
+
+static void NoteHistory(short room, Boolean keeper)
+{
+    SpriteLayerPtr layerP;
+    SpritePtr spriteP;
+    HistorySprite *out;
+    int n = 0;
+
+    if (room < 0 || keeper || !NetArcadeActive() || CorrectEveryTime()) {
+        gHistory.room = -1;
+        return;
+    }
+    if (gHistory.room != room) {
+        gHistory.room = room;
+        gHistory.next = gHistory.filled = 0;
+    }
+    out = gHistory.sprites[gHistory.next];
+    for (layerP = SWGetNextSpriteLayer(gSpriteWorldP, NULL); layerP != NULL;
+         layerP = SWGetNextSpriteLayer(gSpriteWorldP, layerP)) {
+        if (IsHeroLayer(layerP))
+            continue;
+        for (spriteP = SWGetNextSprite(layerP, NULL); spriteP != NULL && n < kMaxSyncSprites;
+             spriteP = SWGetNextSprite(layerP, spriteP)) {
+            if (spriteP->spriteRemoval != kDontRemoveSprite || KindOf(spriteP) == NULL)
+                continue;
+            out[n].objectID = GAME_SPRITE(spriteP)->objectID;
+            out[n].x = (Sint16)floorf(spriteP->drawData->horizLoc + 0.5f);
+            out[n].y = (Sint16)floorf(spriteP->drawData->vertLoc + 0.5f);
+            out[n].frame = (Sint16)spriteP->curFrameIndex;
+            out[n].moveProc = (Uint8)MoveProcNumber(spriteP->realSpriteMoveProc);
+            out[n].visible = spriteP->isVisible ? 1 : 0;
+            out[n].dirH = Direction(spriteP->drawData->horizMoveDelta);
+            out[n].dirV = Direction(spriteP->drawData->vertMoveDelta);
+            out[n].flipped = spriteP->drawData->flippedHorizontal ? 1 : 0;
+            n++;
+        }
+    }
+    gHistory.counts[gHistory.next] = (Uint8)n;
+    gHistory.next = (gHistory.next + 1) % kHistoryFrames;
+    if (gHistory.filled < kHistoryFrames)
+        gHistory.filled++;
+}
+
+/// Whether this game had the sprite just as the snapshot has it, a few frames ago: the same place
+/// and frame, going the same way. (Without the way, a platform sliding in and out of a wall, or
+/// an enemy pacing, was "in step" half a trip off: it passes every place twice, once each way.)
+static Boolean InHistory(const SyncSprite *in)
+{
+    int age, i;
+    Sint16 x = (Sint16)floorf(in->x + 0.5f), y = (Sint16)floorf(in->y + 0.5f);
+
+    if (gHistory.room != gCurrentLevel)
+        return false;
+    for (age = 1; age <= gHistory.filled; age++) {
+        int slot = (gHistory.next - age + kHistoryFrames) % kHistoryFrames;
+        const HistorySprite *h = gHistory.sprites[slot];
+        for (i = 0; i < gHistory.counts[slot]; i++)
+            if (h[i].objectID == in->objectID) {
+                if (abs(h[i].x - x) <= 1 && abs(h[i].y - y) <= 1 && abs(h[i].frame - in->frame) <= 1 &&
+                    h[i].visible == (in->visible != 0) && h[i].moveProc == (Uint8)in->moveProc &&
+                    h[i].dirH == Direction(in->moveDX) && h[i].dirV == Direction(in->moveDY) &&
+                    h[i].flipped == (in->flipped != 0))
+                    return true;
+                break;
+            }
+    }
+    return false;
+}
+
+static Boolean RectsTouch(const SWRect *a, float dx, float dy, const SWRect *b)
+{
+    float left = a->left + dx, right = a->right + dx, top = a->top + dy, bottom = a->bottom + dy;
+
+    return left < b->right && right > b->left && top < b->bottom && bottom > b->top;
+}
+
+/// Testing aid (MM_DEBUG_ROOMSYNC_LOG): how often, and how far, this game's room is corrected.
+static struct { Uint32 applied, moved, kept, guarded, received, sent; double distance; Uint32 since; } gSyncStats;
+
+static void ReportSyncStats(void)
+{
+    if (getenv("MM_DEBUG_ROOMSYNC_LOG") == NULL || SDL_GetTicks() - gSyncStats.since < 5000)
+        return;
+    GameLog("roomsync: %u snapshots, %u sprites moved (%.1f px on average), %u in step, %u kept off the "
+            "player; %u received, %u sent", (unsigned)gSyncStats.applied, (unsigned)gSyncStats.moved,
+            gSyncStats.moved ? gSyncStats.distance / gSyncStats.moved : 0.0, (unsigned)gSyncStats.kept,
+            (unsigned)gSyncStats.guarded, (unsigned)gSyncStats.received, (unsigned)gSyncStats.sent);
+    memset(&gSyncStats, 0, sizeof(gSyncStats));
+    gSyncStats.since = SDL_GetTicks();
+}
+
+static void ApplySprite(SpritePtr spriteP, const SyncKind *kind, const SyncSprite *in, SpritePtr heroP,
+                        Boolean remote)
 {
     float dx = in->x - spriteP->drawData->horizLoc, dy = in->y - spriteP->drawData->vertLoc;
+
+        // Another computer's snapshot is a few frames old when it arrives. A sprite this game
+        // had in just that state a moment ago is running in step, only ahead: pulling it back
+        // made things jitter for the guest (and the player standing on a platform with them).
+    if (remote && InHistory(in)) {
+        gSyncStats.kept++;
+        return;
+    }
+        // ...and an enemy isn't put down on this computer's player from an old snapshot (it
+        // would hit them where it never was on screen): next time
+    if (remote && heroP != NULL && kind->fields != kPlatform && (dx != 0 || dy != 0) &&
+        !RectsTouch(&spriteP->destFrameRect, 0, 0, &heroP->destFrameRect) &&
+        RectsTouch(&spriteP->destFrameRect, dx, dy, &heroP->destFrameRect)) {
+        gSyncStats.guarded++;
+        return;
+    }
+    if (dx != 0 || dy != 0) {
+        gSyncStats.moved++;
+        gSyncStats.distance += sqrt((double)(dx * dx + dy * dy));
+    }
 
     if (dx != 0 || dy != 0) {
         SWSetSpriteLocation(spriteP, in->x, in->y);
@@ -349,6 +510,13 @@ static void ApplySprite(SpritePtr spriteP, const SyncKind *kind, const SyncSprit
         if (heroP != NULL && HERO(heroP)->platformP == spriteP && fabsf(dx) < 16 && fabsf(dy) < 16)
             SWSetSpriteLocation(heroP, heroP->drawData->horizLoc + dx, heroP->drawData->vertLoc + dy);
     }
+    if ((spriteP->firstFrameIndex != in->firstFrame || spriteP->lastFrameIndex != in->lastFrame) &&
+        in->firstFrame >= 0 && in->firstFrame <= in->lastFrame && in->lastFrame < spriteP->maxFrames) {
+        spriteP->firstFrameIndex = in->firstFrame;
+        spriteP->lastFrameIndex = in->lastFrame;
+    }
+    if (spriteP->drawData->horizMoveDelta != in->moveDX || spriteP->drawData->vertMoveDelta != in->moveDY)
+        SWSetSpriteMoveDelta(spriteP, in->moveDX, in->moveDY);
     if (spriteP->curFrameIndex != in->frame && in->frame >= 0 && in->frame < spriteP->maxFrames)
         SWSetCurrentFrameIndex(spriteP, in->frame);
     spriteP->frameAdvance = in->frameAdvance;
@@ -381,6 +549,8 @@ static void ApplySnapshot(const RoomSnapshot *snap)
 
     if (snap->count == 0)
         return;
+    gSyncStats.applied++;
+    ReportSyncStats();
     for (layerP = SWGetNextSpriteLayer(gSpriteWorldP, NULL); layerP != NULL;
          layerP = SWGetNextSpriteLayer(gSpriteWorldP, layerP)) {
         if (IsHeroLayer(layerP))
@@ -392,7 +562,7 @@ static void ApplySnapshot(const RoomSnapshot *snap)
             for (i = 0; i < snap->count; i++) {
                 const SyncSprite *in = &snap->sprites[(start + i) % snap->count];
                 if (in->objectID == GAME_SPRITE(spriteP)->objectID && in->type == spriteP->userData) {
-                    ApplySprite(spriteP, kind, in, heroP);
+                    ApplySprite(spriteP, kind, in, heroP, snap->remote);
                     start = (start + i + 1) % snap->count;
                     break;
                 }
@@ -410,6 +580,16 @@ void RoomSyncBeforeFrame(void)
     if (!SyncOn() || !RunningRoom())
         return;
     keeper = KeeperOf(gCurrentLevel);
+    {
+        static short loggedRoom[kMaxPlayers];
+        static int loggedKeeper[kMaxPlayers];
+        if (me >= 0 && me < kMaxPlayers && (loggedRoom[me] != gCurrentLevel || loggedKeeper[me] != keeper)) {
+            loggedRoom[me] = gCurrentLevel;
+            loggedKeeper[me] = keeper;
+            if (keeper >= 0)
+                GameLog("rooms: room %d is kept by player %d (player %d is there)", gCurrentLevel, keeper + 1, me + 1);
+        }
+    }
     if (keeper < 0 || keeper == me)
         return;
     snap = &gSync.snapshots[keeper];
@@ -417,6 +597,51 @@ void RoomSyncBeforeFrame(void)
         return;
     gLastApplied[keeper] = snap->serial;        // once: in between, this game runs the room itself
     ApplySnapshot(snap);
+}
+
+/// Testing aid (MM_DEBUG_ROOMSYNC_TRACE=<file>): every frame, the wall-clock time and where this
+/// computer has each synced sprite of its player's room, to compare two computers' files.
+static void TraceRoom(short room)
+{
+    static FILE *file;
+    static int tried;
+    SpriteLayerPtr layerP;
+    SpritePtr spriteP;
+    double ms;
+#ifndef MM_PS3
+    struct timespec now;
+#endif
+
+    if (!tried) {
+        tried = 1;
+        if (getenv("MM_DEBUG_ROOMSYNC_TRACE") != NULL)
+            file = fopen(getenv("MM_DEBUG_ROOMSYNC_TRACE"), "w");
+    }
+    if (file == NULL || room < 0 || SplitCurrentPlayer() != NetLocalPlayer())
+        return;
+#ifdef MM_PS3
+    ms = SDL_GetTicks();                        // no wall clock there: only one computer's file
+#elif defined(_WIN32)
+    {
+        struct timeval tv;
+        gettimeofday(&tv, NULL);
+        ms = tv.tv_sec * 1000.0 + tv.tv_usec / 1000.0;
+    }
+#else
+    clock_gettime(CLOCK_REALTIME, &now);
+    ms = now.tv_sec * 1000.0 + now.tv_nsec / 1e6;
+#endif
+    for (layerP = SWGetNextSpriteLayer(gSpriteWorldP, NULL); layerP != NULL;
+         layerP = SWGetNextSpriteLayer(gSpriteWorldP, layerP)) {
+        if (IsHeroLayer(layerP))
+            continue;
+        for (spriteP = SWGetNextSprite(layerP, NULL); spriteP != NULL; spriteP = SWGetNextSprite(layerP, spriteP))
+            if (spriteP->spriteRemoval == kDontRemoveSprite && KindOf(spriteP) != NULL)
+                fprintf(file, "%.3f %d %ld %d %.1f %.1f\n", ms, room,
+                        (long)GAME_SPRITE(spriteP)->objectID, (int)spriteP->userData, spriteP->drawData->horizLoc,
+                        spriteP->drawData->vertLoc);
+    }
+    fflush(file);
 }
 
 /// From the player's game, after its frame: which room it's running, and the snapshot if it
@@ -428,10 +653,14 @@ void RoomSyncAfterFrame(void)
 
     if (!SyncOn() || me < 0 || me >= kMaxPlayers)
         return;
+        // (A player coming back counts as new, however soon: their game loads the room afresh,
+        // everything back where it starts, and the one who stayed has it as it really is.)
     if (gSync.players[me].room != room) {
         gSync.players[me].room = room;
-        gSync.players[me].since = gSync.frame;
+        gSync.players[me].since = SDL_GetTicks();
     }
+    NoteHistory(room, KeeperOf(room) == me);
+    TraceRoom(room);
     if (room >= 0 && KeeperOf(room) == me)
         TakeSnapshot(&gSync.snapshots[me]);
     else
@@ -445,12 +674,17 @@ void RoomSyncAfterFrame(void)
 /// their kMsgPhantom), and for how long.
 void RoomSyncSetRemotePlayer(int player, short room, Uint32 roomMs)
 {
-    Uint32 frames = (Uint32)(roomMs / (1000.0 / 60.0));
+    Uint32 now = SDL_GetTicks(), since = now - (roomMs < now ? roomMs : now);
 
     if (player < 0 || player >= kMaxPlayers)
         return;
+        // Each message's estimate of when they came in is off by the network's delay, which
+        // varies. Taken every time, it wobbled: with two players who came in about a second apart
+        // (kSameKeeperMs) the room changed hands every message, and the room jumped back and forth
+        // with it. The first estimate stays, unless one is far off (they left and came back).
+    if (gSync.players[player].room != room || abs((Sint32)(since - gSync.players[player].since)) > kResinceMs)
+        gSync.players[player].since = since;
     gSync.players[player].room = room;
-    gSync.players[player].since = gSync.frame - (frames < gSync.frame ? frames : gSync.frame);
     if (room < 0)
         gSync.snapshots[player].room = -1;
 }
@@ -460,7 +694,7 @@ Uint32 RoomSyncLocalRoomMs(int player)
 {
     if (player < 0 || player >= kMaxPlayers || gSync.players[player].room < 0)
         return 0;
-    return (Uint32)((gSync.frame - gSync.players[player].since) * (1000.0 / 60.0));
+    return SDL_GetTicks() - gSync.players[player].since;
 }
 
 short RoomSyncLocalRoom(int player)
@@ -472,7 +706,7 @@ short RoomSyncLocalRoom(int player)
 /// it, now and then.
 void RoomSyncNetFrame(void)
 {
-    static Uint8 data[2 + 2 + kMaxSyncSprites * (48 + kMaxSyncBytes)];
+    static Uint8 data[2 + 2 + kMaxSyncSprites * (kSnapHeader + kMaxSyncBytes)];
     const RoomSnapshot *snap;
     int me = NetLocalPlayer(), i, n, others = 0;
 
@@ -504,10 +738,16 @@ void RoomSyncNetFrame(void)
         NetPutU16(data + n + 40, sp->frameProc);
         data[n + 42] = (Uint8)(sp->visible | sp->flipped << 1);
         data[n + 43] = sp->numBytes;
-        memcpy(data + n + 44, sp->bytes, sp->numBytes);
-        n += 44 + sp->numBytes;
+        NetPutF32(data + n + 44, sp->moveDX);
+        NetPutF32(data + n + 48, sp->moveDY);
+        NetPutU32(data + n + 52, (Uint32)sp->firstFrame);
+        NetPutU32(data + n + 56, (Uint32)sp->lastFrame);
+        memcpy(data + n + kSnapHeader, sp->bytes, sp->numBytes);
+        n += kSnapHeader + sp->numBytes;
     }
     NetSendRoomSnapshot(data, n);
+    gSyncStats.sent++;
+    ReportSyncStats();
 }
 
 /// A snapshot from another computer's keeper.
@@ -522,7 +762,7 @@ void RoomSyncReceive(int from, const Uint8 *data, int length)
     count = NetGetU16(data + 2);
     if (count > kMaxSyncSprites)
         count = kMaxSyncSprites;
-    for (i = 0, n = 4; i < count && n + 44 <= length; i++) {
+    for (i = 0, n = 4; i < count && n + kSnapHeader <= length; i++) {
         SyncSprite *sp = &snap->sprites[i];
         sp->objectID = (Sint32)NetGetU32(data + n);
         sp->type = (Sint16)NetGetU16(data + n + 4);
@@ -539,12 +779,19 @@ void RoomSyncReceive(int from, const Uint8 *data, int length)
         sp->visible = data[n + 42] & 1;
         sp->flipped = (data[n + 42] >> 1) & 1;
         sp->numBytes = data[n + 43] > kMaxSyncBytes ? kMaxSyncBytes : data[n + 43];
-        if (n + 44 + sp->numBytes > length)
+        sp->moveDX = NetGetF32(data + n + 44);
+        sp->moveDY = NetGetF32(data + n + 48);
+        sp->firstFrame = (Sint32)NetGetU32(data + n + 52);
+        sp->lastFrame = (Sint32)NetGetU32(data + n + 56);
+        if (n + kSnapHeader + sp->numBytes > length)
             break;
-        memcpy(sp->bytes, data + n + 44, sp->numBytes);
-        n += 44 + data[n + 43];
+        memcpy(sp->bytes, data + n + kSnapHeader, sp->numBytes);
+        n += kSnapHeader + data[n + 43];
     }
     snap->count = i;
+    snap->remote = true;
+    gSyncStats.received++;
+    ReportSyncStats();
     snap->room = (short)NetGetU16(data);
     snap->frame = gSync.frame;
     snap->serial = ++gSync.serial;

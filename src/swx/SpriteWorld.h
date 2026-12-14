@@ -160,6 +160,8 @@ struct SpriteLayerRec {
     long            userData;
         /// called before the layer's sprites are drawn (added by this version)
     void            (*preDrawCallBack)(SpriteWorldPtr spriteWorldP, SpriteLayerPtr layerP);
+        /// on a world's fixed clock: runs on the presentation clock (dialogs, fades, the cursor)
+    SWBoolean       realTimeLayer;
 };
 
 #define kSpriteLayerSanityValue 0x4ca7
@@ -268,10 +270,26 @@ struct SpriteWorldRec {
     SWBoolean       hasSlot;            ///< draws into slotRect of the window only (split screen)
     SWRect          slotRect;           ///< in drawable pixels, origin at the top left
     int             slotTargetHeight;   ///< height of what the slot is in (0: the window)
+
+        // Lockstep play (a game shared by several computers, added by this version): sprites
+        // run on a clock that moves by exactly one frame's time in each frame every computer
+        // plays (SWFixedClockTick), never by the wall clock, so they move and animate the same
+        // on every computer. Layers marked real-time (dialogs, fades, the cursor) keep moving
+        // on a presentation clock meanwhile; the others stand still between those frames.
+    SWBoolean       fixedClock;
+    SWBoolean       fixedTickPending;   ///< the frame being started is a lockstep frame
+    SWBoolean       inFixedFrame;       ///< processing the sprites of a lockstep frame
+    unsigned long   fixedTicks;         ///< lockstep frames since the fixed clock was set
+    unsigned long   realNow;            ///< the wall clock when a frame was last asked for
+    unsigned long   realMillisecsSinceLastFrame;
+    unsigned long   presentationTime;   ///< fixed clock: real-time layers' clock
+    SWBoolean       gameFrameOccurred;  ///< the last frame moved play on (a lockstep frame, with the fixed clock)
 };
 
 /// Set while every SWProcessSpriteWorld must start a frame (split screen paces frames itself).
 extern SWBoolean gSWForceFrames;
+/// Testing aid: called with each GetRandom's caller when set.
+extern void (*gSWRandomTrace)(void *caller);
 extern SWBoolean gSWSkipDrawing;
 extern float gSWPixelAspect;
 /// A new main SpriteWorld drawing into mainWorldP's window, with its size and settings.
@@ -336,6 +354,17 @@ void    SWProcessSpriteWorld(SpriteWorldPtr spriteWorldP);
 void    SWProcessSpriteWorldForOneLayer(SpriteWorldPtr spriteWorldP, SpriteLayerPtr spriteLayerP);
 void    SWProcessSpriteLayer(SpriteWorldPtr spriteWorldP, SpriteLayerPtr curSpriteLayerP);
 void    SWProcessSprite(SpriteWorldPtr spriteWorldP, SpritePtr srcSpriteP);
+/// Lockstep play: sprites run on a clock that only moves in SWFixedClockTick (see SpriteWorldRec).
+void    SWSetFixedClock(SpriteWorldPtr spriteWorldP, SWBoolean on);
+/// Called from the tile change proc: the frame being started is one every computer plays.
+void    SWFixedClockTick(SpriteWorldPtr spriteWorldP);
+/// A layer of dialogs, fades or the cursor: it keeps moving while play stands still.
+void    SWSetSpriteLayerRealTime(SpriteLayerPtr spriteLayerP, SWBoolean realTime);
+/// Lets the next SWProcessSpriteWorld start a frame now, whatever the frame-rate limit.
+void    SWAllowFrameNow(SpriteWorldPtr spriteWorldP);
+/// True when the frame just processed moved play on: frameHasOccurred, except that with the fixed
+/// clock only lockstep frames do (dialogs and fades run frames of their own meanwhile).
+SWBoolean SWGameFrameOccurred(SpriteWorldPtr spriteWorldP);
 void    SWProcessNonScrollingLayers(SpriteWorldPtr spriteWorldP);
 void    SWAnimateSpriteWorld(SpriteWorldPtr spriteWorldP);
 void    SWFindSpritesToBeRemoved(SpriteWorldPtr spriteWorldP);
@@ -516,6 +545,7 @@ SWError SWCreateFrameFromFile(FramePtr *newFrameP, const char *filename, SWBoole
 SWError SWUpdateFrameFromFile(FramePtr frameP, const char *filename, SWBoolean selfMask);
 SWError SWCreateFrameFromWorkArea(SpriteWorldPtr spriteWorldP, FramePtr *newFrameP, SWRect *areaRectP);
 void    SWUpdateFrameFromWorkArea(SpriteWorldPtr spriteWorldP, FramePtr frameP, SWRect *areaRectP);
+Uint8  *SWReadWorkAreaPixels(SpriteWorldPtr spriteWorldP, SWRect *areaRectP, int *width, int *height);
 int     SWDisposeFrame(FramePtr *oldFramePP);
 void    SWLockFrame(FramePtr srcFrameP);
 void    SWUnlockFrame(FramePtr srcFrameP);
@@ -587,11 +617,13 @@ void    SWOffsetRect(SWRect *rectP, short horizOffset, short vertOffset);
 void    SWInsetRect(SWRect *rectP, short horizInset, short vertInset);
 SWBoolean SWEqualRect(SWRect *rectA, SWRect *rectB);
 void    Randomize(void);
-void    SWSeedRandom(unsigned long seed);     ///< GetRandom's numbers, the same on every computer
-unsigned int SWRandomState(void);
-double  SWSinDegrees(double degrees);         ///< the same result on every system
-double  SWCosDegrees(double degrees);
 int     GetRandom(int min, int max);
+/// Seeds GetRandom / GetRandomFloat (the same seed gives the same numbers on every system).
+void    SWSeedRandom(Uint32 seed);
+Uint64  SWGetRandomState(void);
+void    SWSetRandomState(Uint64 state);
+int     GetCosmeticRandom(int min, int max);
+float   GetCosmeticRandomFloat(float min, float max);
 float   GetRandomFloat(float min, float max);
 void    SWCopyPascalString(const unsigned char *sourceString, unsigned char *targetString);
 void    SWCopyCString(const char *sourceCString, char *targetCString);
@@ -604,6 +636,10 @@ void    SWNumToString(long theNum, unsigned char *pString);
 double  SWCos(double degrees);
 double  SWSin(double degrees);
 double  SWATan(double value);
+/// sin and cos of an angle in degrees and atan in radians, worked out the same on every computer
+double  SWPortableSin(double degrees);
+double  SWPortableCos(double degrees);
+double  SWPortableATan(double x);
 void    ReportError(int errNum, const char *file, const char *function, int line);
 
 #ifdef __cplusplus

@@ -161,6 +161,9 @@ void PS3GLShutdown(void);
 void PS3GLGetScreenSize(int *w, int *h);
 /// Shows what has been drawn and starts the next frame.
 void PS3GLSwap(void);
+/// Milliseconds a frame since the last call: the game's own work, the swap's wait, mid-frame
+/// waits for the RSX (and how many a frame), and draws a frame. Returns the frames counted.
+int PS3GLTakeTimes(float *game, float *swap, float *stalls, float *stallsPerFrame, float *draws);
 /// Shows the picture this much smaller (0.05 is 5%), centered on black, for a TV that crops
 /// its edges (overscan); 0 fills the screen.
 void PS3GLSetOverscan(float fraction);

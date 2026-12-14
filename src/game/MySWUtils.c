@@ -40,15 +40,13 @@ SWBoolean SWBestMaskCollision(SpritePtr srcSpriteP, SpritePtr dstSpriteP)
 /// Process one frame immediately, regardless of the frame-rate timer.
 void ProcessOneFrame(SpriteWorldPtr spriteWorldP)
 {
-    if (spriteWorldP->runningTimeCount - spriteWorldP->timeOfLastFrame < (unsigned long)spriteWorldP->fpsTimeInterval)
-        spriteWorldP->timeOfLastFrame = spriteWorldP->runningTimeCount - spriteWorldP->fpsTimeInterval;
+    SWAllowFrameNow(spriteWorldP);
     SWProcessSpriteWorld(spriteWorldP);
 }
 
 void AnimateOneFrame(SpriteWorldPtr spriteWorldP)
 {
-    if (spriteWorldP->runningTimeCount - spriteWorldP->timeOfLastFrame < (unsigned long)spriteWorldP->fpsTimeInterval)
-        spriteWorldP->timeOfLastFrame = spriteWorldP->runningTimeCount - spriteWorldP->fpsTimeInterval;
+    SWAllowFrameNow(spriteWorldP);
     SWProcessSpriteWorld(spriteWorldP);
     SWAnimateSpriteWorld(spriteWorldP);
 }

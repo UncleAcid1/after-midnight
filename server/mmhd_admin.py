@@ -4,20 +4,28 @@ mmhd-admin: a simple screen for looking after the Midnight Mansion HD lobby serv
 
 On the server, type   mmhd-admin   (it asks for sudo by itself if it needs to).
 
-    Players       who's connected now: name, player ID, address, country, what they're doing
+    Players       who's connected now: name, player ID, address, country, what they're doing,
+                  and (under the list, for the chosen player) their computer's ID
     Turned away   who was refused lately (banned, or through a VPN)
     Banned        everyone banned
     Let in        players allowed although they look like a VPN
+    Computers     every computer the server remembers (an account each, by the computer's own
+                  ID): its profiles, when it was last seen, how often it came
 
 Arrow keys choose, the letters on the bottom line do things, Q quits. Nothing happens without
 asking "are you sure?" first.
 
 Also from the command line (for scripts):
 
-    mmhd-admin list                  who's connected
+    mmhd-admin list                  who's connected (with each computer's ID)
     mmhd-admin ban <address or ID>
     mmhd-admin unban <address or ID>
     mmhd-admin vpn on|off
+    mmhd-admin unrecord <ID>         take a player's records off the online leaderboard
+    mmhd-admin unpicture <ID>        take away a player's picture (one that isn't fit to show)
+    mmhd-admin computers             every computer remembered, newest first
+    mmhd-admin forget <computer ID>  erase a computer's account (its friend codes are free again)
+    mmhd-admin ban-computer <computer ID>
 """
 
 import curses
@@ -30,12 +38,14 @@ import time
 
 SOCKET = os.environ.get("MMHD_ADMIN_SOCKET", "/run/mmhd-lobby/admin.sock")
 ID_PATTERN = re.compile(r"^[0-9A-Z]{4}-[0-9A-Z]{4}-[0-9A-Z]{4}$")
-TABS = ["Players", "Turned away", "Banned", "Let in"]
+TABS = ["Players", "Turned away", "Banned", "Let in", "Computers"]
+SHOWN_COMPUTERS = 500
 TAB_HELP = [
     "Everyone connected right now.",
     "Players the server refused lately (banned, or using a VPN). Newest first.",
     "Banned players can't use this server (blocked by address and by player ID).",
     "Let in even though the VPN check flags them (for when it's wrong).",
+    "Every computer remembered; a friend code can only be used from its computer.",
 ]
 
 
@@ -89,6 +99,10 @@ def short(seconds):
     return "%dd" % (seconds // 86400)
 
 
+def profiles_text(row):
+    return ", ".join(p["name"] for p in row.get("profiles", [])) or "no profiles"
+
+
 def target(text):
     text = text.strip()
     return {"id": text.upper()} if ID_PATTERN.match(text.upper()) else {"ip": text}
@@ -101,7 +115,8 @@ class Screen:
     def __init__(self, stdscr):
         self.scr = stdscr
         self.tab = 0
-        self.selected = [0, 0, 0, 0]
+        self.selected = [0, 0, 0, 0, 0]
+        self.computers = {"accounts": [], "total": 0}
         self.status = None
         self.error = ""
         self.message = ""
@@ -140,6 +155,8 @@ class Screen:
     def fetch(self):
         try:
             self.status = ask({"op": "status"})
+            if self.tab == 4 or not self.computers["total"]:
+                self.computers = ask({"op": "accounts", "limit": SHOWN_COMPUTERS})
             self.error = ""
         except NotRunning:
             self.status = None
@@ -152,7 +169,8 @@ class Screen:
 
     def rows(self):
         s = self.status or {}
-        return [s.get("players", []), s.get("turned_away", []), s.get("bans", []), s.get("allowed", [])][self.tab]
+        return [s.get("players", []), s.get("turned_away", []), s.get("bans", []), s.get("allowed", []),
+                self.computers.get("accounts", [])][self.tab]
 
     def current(self):
         rows = self.rows()
@@ -206,6 +224,8 @@ class Screen:
             bits.append("address " + row["ip"])
         if row.get("id"):
             bits.append("ID " + row["id"])
+        if row.get("machine"):
+            bits.append("computer " + row["machine"])
         return "%s (%s)" % (name, ", ".join(bits)) if bits else name
 
     def key(self, k):
@@ -217,7 +237,7 @@ class Screen:
             self.tab = (self.tab + 1) % len(TABS)
         elif k in (curses.KEY_BTAB, curses.KEY_LEFT):
             self.tab = (self.tab - 1) % len(TABS)
-        elif ord("1") <= k <= ord("4"):
+        elif ord("1") <= k <= ord("5"):
             self.tab = k - ord("1")
         elif k == curses.KEY_UP:
             self.selected[self.tab] = max(0, self.selected[self.tab] - 1)
@@ -234,17 +254,27 @@ class Screen:
             self.act({"op": "disconnect", "id": row["id"], "name": row["name"]},
                      "Disconnect %s? (They can come back; their game ends.)" % self.who(row))
         elif self.tab in (0, 1) and k in (ord("b"), ord("B")):
-            self.act({"op": "ban", "id": row.get("id"), "ip": row.get("ip"), "name": row.get("name")},
+            self.act({"op": "ban", "id": row.get("id"), "ip": row.get("ip"), "machine": row.get("machine"),
+                      "name": row.get("name")},
                      "Ban %s? They won't be able to play on this server." % self.who(row))
         elif self.tab == 1 and k in (ord("l"), ord("L")):
             self.act({"op": "allow", "id": row.get("id"), "ip": row.get("ip"), "name": row.get("name")},
                      "Let %s in even though the VPN check flags them?" % self.who(row))
         elif self.tab == 2 and k in (ord("u"), ord("U")):
-            self.act({"op": "unban", "id": row.get("id"), "ip": row.get("ip"), "name": row.get("name")},
+            self.act({"op": "unban", "id": row.get("id"), "ip": row.get("ip"), "machine": row.get("machine"),
+                      "name": row.get("name")},
                      "Unban %s?" % self.who(row))
         elif self.tab == 3 and k in (ord("r"), ord("R")):
             self.act({"op": "unallow", "id": row.get("id"), "ip": row.get("ip"), "name": row.get("name")},
                      "Put %s through the VPN check again?" % self.who(row))
+        elif self.tab == 4 and k in (ord("f"), ord("F")):
+            self.act({"op": "forget", "machine": row["machine"]},
+                     "Forget computer %s (%s)? Its account is erased and its friend codes can be used "
+                     "from any computer again." % (row["machine"], profiles_text(row)))
+        elif self.tab == 4 and k in (ord("b"), ord("B")):
+            self.act({"op": "ban", "machine": row["machine"], "name": profiles_text(row)},
+                     "Ban computer %s (%s)? Nobody can play from it, whatever profile or address."
+                     % (row["machine"], profiles_text(row)))
         return True
 
     def draw(self):
@@ -277,10 +307,11 @@ class Screen:
             # the tabs
         x = 1
         for i, name in enumerate(TABS):
-            count = len([s["players"], s["turned_away"], s["bans"], s["allowed"]][i])
-            label = " %d %s (%d) " % (i + 1, name, count)
+            count = len([s["players"], s["turned_away"], s["bans"], s["allowed"], []][i]) if i < 4 else \
+                self.computers.get("total", 0)
+            label = "%d %s (%d)" % (i + 1, name, count)
             self.put(5, x, label, curses.A_REVERSE | curses.A_BOLD if i == self.tab else curses.A_DIM)
-            x += len(label) + 1
+            x += len(label) + 2
         self.put(6, 1, TAB_HELP[self.tab], self.color(4))
 
             # the list
@@ -297,9 +328,17 @@ class Screen:
             lines = ["%-6s %-14s %-14s %-15s %-3s %s" % (short(now - r["when"]), r["name"][:14], r["id"] or "-",
                                                        r["ip"][:15], r.get("country", "")[:3], r["why"]) for r in rows]
             empty = "Nobody has been turned away since the server started."
+        elif self.tab == 4:
+            header = "%-15s %-7s %-6s %-15s %-3s %s" % ("COMPUTER", "SEEN", "VISITS", "ADDRESS", "", "PROFILES")
+            lines = ["%-15s %-7s %-6s %-15s %-3s %s" % (r["machine"][:15], short(now - r["last"]), r["visits"],
+                                                      (r.get("ip") or "-")[:15], (r.get("country") or "")[:3],
+                                                      profiles_text(r)) for r in rows]
+            empty = "No computer has said hello yet (games from 1.2 on send their computer's ID)."
         else:
             header = "%-18s %-15s %-16s %s" % ("NAME", "PLAYER ID", "ADDRESS", "SINCE")
-            lines = ["%-18s %-15s %-16s %s" % ((r.get("name") or "")[:18], r.get("id") or "-", r.get("ip") or "-",
+            lines = ["%-18s %-15s %-16s %s" % ((r.get("name") or "")[:18],
+                                               r.get("id") or ("pc " + r["machine"] if r.get("machine") else "-"),
+                                               r.get("ip") or "-",
                                                time.strftime("%Y-%m-%d %H:%M", time.localtime(r.get("when", 0))))
                      for r in rows]
             empty = "Nobody is banned." if self.tab == 2 else "Nobody."
@@ -316,9 +355,30 @@ class Screen:
             else:
                 self.put(top + i, 3, line)
 
+            # the chosen player's computer (its ID only ever shows here, to the server's owner)
+        if rows and self.tab == 4:
+            r = rows[sel]
+            detail = "First seen %s.  Friend codes: %s" % (
+                time.strftime("%Y-%m-%d", time.localtime(r["first"])),
+                ", ".join("%s %s" % (p["id"], p["name"]) for p in r["profiles"]) or "none")
+            if self.computers.get("total", 0) > len(rows):
+                detail = "(the %d seen last of %d)  " % (len(rows), self.computers["total"]) + detail
+            self.put(h - 3, 1, detail[:w - 2], self.color(4))
+        if rows and self.tab in (0, 1):
+            r = rows[sel]
+            machine = r.get("machine") or ""
+            if machine:
+                same = len([x for x in rows if x.get("machine") == machine]) if self.tab == 0 else 0
+                detail = "Computer ID: %s" % machine
+                if same > 1:
+                    detail += "   (%d profiles connected from this computer)" % same
+            else:
+                detail = "Computer ID: none sent (an older version of the game)"
+            self.put(h - 3, 1, detail[:w - 2], self.color(4))
+
             # what can be done
         keys = {0: "D disconnect  B ban", 1: "L let in anyway  B ban", 2: "U unban",
-                3: "R check again"}[self.tab]
+                3: "R check again", 4: "F forget  B ban"}[self.tab]
         if not rows:
             keys = ""
         self.put(h - 1, 0, (" Up/Down choose  Left/Right lists  %s  V VPN on/off  Q quit" % keys)
@@ -350,11 +410,29 @@ def command_line(args):
         if not s["players"]:
             print("Nobody is connected.")
         for r in s["players"]:
-            print("%-18s %-15s %-16s %-3s %s" % (r["name"], r["id"], r["ip"], r["country"], r["doing"]))
+            print("%-18s %-15s %-16s %-3s %-16s %s" % (r["name"], r["id"], r["ip"], r["country"],
+                                                      r.get("machine") or "-", r["doing"]))
     elif args[0] in ("ban", "unban") and len(args) == 2:
         request = {"op": args[0]}
         request.update(target(args[1]))
         print(ask(request).get("msg", ""))
+    elif args[0] == "computers":
+        rows = ask({"op": "accounts"})["accounts"]
+        if not rows:
+            print("No computer remembered yet.")
+        for r in rows:
+            print("%-15s %-17s %-6d %-16s %s" % (r["machine"], time.strftime("%Y-%m-%d %H:%M", time.localtime(r["last"])),
+                                                r["visits"], r.get("ip") or "-",
+                                                ", ".join("%s %s" % (p["id"], p["name"]) for p in r["profiles"])))
+    elif args[0] == "forget" and len(args) == 2:
+        print(ask({"op": "forget", "machine": args[1]}).get("msg", ""))
+    elif args[0] == "ban-computer" and len(args) == 2:
+        print(ask({"op": "ban", "machine": args[1], "name": "computer " + args[1]}).get("msg", ""))
+    elif args[0] == "unpicture" and len(args) == 2:
+        print("Picture removed." if ask({"op": "unpicture", "id": args[1].upper()}).get("removed") else
+              "They have no picture.")
+    elif args[0] == "unrecord" and len(args) == 2:
+        print("Removed %d record(s)." % ask({"op": "unrecord", "id": args[1].upper()}).get("removed", 0))
     elif args[0] == "vpn" and len(args) == 2 and args[1] in ("on", "off"):
         ask({"op": "set", "block_vpns": args[1] == "on"})
         print("VPN blocking is %s." % args[1])

@@ -108,7 +108,13 @@ header { display: flex; align-items: center; gap: 16px; margin-bottom: 20px; fle
 .av-wrap { position: relative; flex: none; line-height: 0; }
 .av-wrap .on { position: absolute; right: -2px; bottom: -2px; width: 12px; height: 12px; border-radius: 50%;
   background: var(--green); border: 2px solid #1b1938; }
-svg.av { border-radius: 10px; display: block; }
+svg.av, img.av { border-radius: 10px; display: block; object-fit: cover; }
+.chip img.av { border-radius: 50%; }
+.board { padding: 10px 12px; border-radius: 12px; background: var(--panel2); border: 1px solid var(--line); margin-bottom: 10px; }
+.board .bt { display: flex; gap: 10px; align-items: baseline; margin-bottom: 6px; }
+.board .bt b { font: 600 15px var(--serif); }
+.board table td { padding: 4px 8px; font-size: 13px; }
+.place { color: var(--candle); font: 600 13px var(--mono); width: 26px; }
 
 /* games */
 .games { display: flex; flex-direction: column; gap: 10px; }
@@ -120,7 +126,8 @@ svg.av { border-radius: 10px; display: block; }
 .slot { width: 30px; height: 30px; border-radius: 9px; border: 1.5px dashed var(--line2); }
 .chip { display: inline-flex; align-items: center; gap: 6px; padding: 3px 9px 3px 3px; border-radius: 999px;
   background: rgba(255, 255, 255, .04); border: 1px solid var(--line); cursor: pointer; font-size: 12.5px; max-width: 100%; }
-.chip svg.av { border-radius: 50%; }
+.chip svg.av, .drawer .top img.av { border-radius: 50%; }
+.drawer .top img.av { border-radius: 18px; box-shadow: 0 0 30px rgba(155, 140, 255, .3); }
 .chip:hover { border-color: var(--line2); }
 .chip .mutual { color: var(--candle); }
 .empty { color: var(--faint); padding: 18px 4px; text-align: center; font-style: italic; }
@@ -288,6 +295,14 @@ td .aka { font-weight: 400; color: var(--faint); font-size: 12px; }
   </section>
 
   <section class="grid row2">
+    <div class="panel"><h2>Computers <span class="count" id="c-comp">0</span>
+      <span class="right dim" style="font-size:12px">each computer owns the friend codes first used on it</span></h2>
+      <div class="scroll"><table><tbody id="comps"></tbody></table></div></div>
+    <div class="panel"><h2>Online leaderboard <span class="count" id="c-boards">0</span></h2>
+      <div class="scroll" id="boards"></div></div>
+  </section>
+
+  <section class="grid row2">
     <div class="panel"><h2>Activity <span class="right dim" style="font-size:12px">since the server started</span></h2><div class="feed" id="feed"></div></div>
     <div class="panel">
       <h2>Moderation
@@ -407,8 +422,18 @@ function avatar(id, size) {
   return el;
 }
 
+// The player's own picture (uploaded from the game) when they have one, else their ghost.
+function pv(id) { return D && D.pictures ? D.pictures[id] || "" : ""; }
+function picURL(id) { return "/api/picture/" + encodeURIComponent(id) + "?v=" + pv(id); }
+function pic(id, size) {
+  if (!pv(id)) return avatar(id, size);
+  const img = h("img", { class: "av", src: picURL(id), width: size, height: size, alt: "" });
+  img.onerror = () => img.replaceWith(avatar(id, size));
+  return img;
+}
+
 function avatarWithDot(id, size, online) {
-  return h("span", { class: "av-wrap" }, avatar(id, size), online ? h("span", { class: "on" }) : null);
+  return h("span", { class: "av-wrap" }, pic(id, size), online ? h("span", { class: "on" }) : null);
 }
 
 function toast(text) {
@@ -516,6 +541,8 @@ function render() {
   renderBook();
   renderFeed();
   renderMod();
+  renderComputers();
+  renderBoards();
   if (drawerId) renderDrawer(false);
 }
 
@@ -586,7 +613,7 @@ function renderOnline() {
 
 function personChip(id, name, extra) {
   return h("span", { class: "chip", onclick: (e) => { e.stopPropagation(); openDrawer(id); } },
-    avatar(id, 22), h("span", {}, name || nameOf(id) || id), extra || null);
+    pic(id, 22), h("span", {}, name || nameOf(id) || id), extra || null);
 }
 
 function renderGames() {
@@ -656,7 +683,7 @@ function renderNetwork() {
       $("net-nodes").append(n.el);
     }
     const p = book.get(id), on = onlineRows.has(id), r = 13 + Math.min(9, (p && p.friends ? p.friends.length : 0) * 1.5);
-    const sig = [on, p ? p.name : "", r, net.sel === id].join("|");
+    const sig = [on, p ? p.name : "", r, net.sel === id, pv(id)].join("|");
     if (n.sig !== sig) {        // redraw the node only when it changed
       n.sig = sig; n.r = r;
       n.el.replaceChildren();
@@ -664,7 +691,9 @@ function renderNetwork() {
       if (on) n.el.append(s("circle", { r: r + 5, fill: "rgba(94,228,154,.18)", stroke: "rgba(94,228,154,.7)", "stroke-width": 1.5 }));
       const clip = "c" + hash(id).toString(36);
       n.el.append(s("clipPath", { id: clip }, s("circle", { r })));
-      const av = avatar(id, r * 2);
+      let av;
+      if (pv(id)) av = s("image", { href: picURL(id), width: r * 2, height: r * 2, preserveAspectRatio: "xMidYMid slice" });
+      else av = avatar(id, r * 2);
       av.setAttribute("x", -r); av.setAttribute("y", -r);
       n.el.append(s("g", { "clip-path": `url(#${clip})` }, av));
       n.el.append(s("circle", { class: "ring", r, fill: "none", stroke: on ? "#5ee49a" : "rgba(200,190,255,.4)", "stroke-width": 1.5 }));
@@ -875,7 +904,7 @@ function renderMod() {
   const rows = modTab === "away" ? D.turned_away : modTab === "bans" ? D.bans : D.allowed;
   if (!rows.length) { body.append(h("tr", {}, h("td", { class: "empty" }, "Nobody."))); return; }
   for (const r of rows) {
-    const who = { id: r.id || undefined, ip: r.ip || undefined, name: r.name };
+    const who = { id: r.id || undefined, ip: r.ip || undefined, machine: r.machine || undefined, name: r.name };
     let buttons;
     if (modTab === "away") {
       buttons = [
@@ -887,9 +916,9 @@ function renderMod() {
       buttons = [h("button", { class: "btn", onclick: () => confirmThen(`Put ${r.name || r.ip || r.id} through the VPN check again?`, "Yes", () => admin({ op: "unallow", ...who })) }, "Check again")];
     }
     body.append(h("tr", {},
-      h("td", {}, h("div", { class: "nm" }, r.id ? avatar(r.id, 28) : null,
+      h("td", {}, h("div", { class: "nm" }, r.id ? pic(r.id, 28) : null,
         h("div", {}, r.id && book.has(r.id) ? h("span", { class: "who", style: "cursor:pointer", onclick: () => openDrawer(r.id) }, r.name || "?") : (r.name || "?"),
-          h("div", { class: "aka mono" }, [r.id, r.ip].filter(Boolean).join(" · "))))),
+          h("div", { class: "aka mono" }, [r.id, r.ip, r.machine ? "computer " + r.machine : ""].filter(Boolean).join(" · "))))),
       h("td", { class: "dim" }, r.why || r.reason || "", r.country ? " " + flag(r.country) : ""),
       h("td", { class: "faint", style: "white-space:nowrap" }, r.when ? when(r.when) : ""),
       h("td", {}, h("div", { class: "btns", style: "justify-content:flex-end" }, buttons))));
@@ -902,6 +931,68 @@ $("vpn").onclick = () => {
                  : "Turn VPN blocking off? Anyone will be able to connect, VPN or not.", on ? "Turn on" : "Turn off",
               () => admin({ op: "set", block_vpns: on }));
 };
+
+// ---------------------------------------------------------------------------------------------
+// Computers and the leaderboard
+
+function accountOf(id, machine) {
+  const list = D.accounts || [];
+  return list.find(a => a.profiles.some(q => q.id === id)) || (machine ? list.find(a => a.machine === machine) : null) || null;
+}
+function machineBanned(machine) { return D.bans.some(b => b.machine && b.machine === machine); }
+const difficulties = ["Easy", "Normal", "Hard"];
+const recordModes = { solo: "Solo", coop: "Co-op", arcade: "Arcade", race: "Ghost Race" };
+function recordsOf(id) {
+  const out = [];
+  for (const b of D.boards || []) b.records.forEach((r, i) => { if (r.id === id) out.push({ place: i + 1, mansion: b.mansion, mode: recordModes[b.mode] || b.mode }); });
+  return out;
+}
+function clock(sec) {
+  const m = Math.floor(sec / 60), s2 = sec % 60;
+  return m >= 60 ? `${Math.floor(m / 60)}:${String(m % 60).padStart(2, "0")}:${String(s2).padStart(2, "0")}` : `${m}:${String(s2).padStart(2, "0")}`;
+}
+
+function renderComputers() {
+  const list = D.accounts || [], body = $("comps");
+  $("c-comp").textContent = list.length;
+  body.replaceChildren();
+  if (!list.length) { body.append(h("tr", {}, h("td", { class: "empty" }, "No computers yet. Games that send a computer ID show here."))); return; }
+  for (const a of list.slice(0, 300)) {
+    const on = a.profiles.some(q => onlineRows.has(q.id)), banned2 = machineBanned(a.machine);
+    body.append(h("tr", {},
+      h("td", {}, h("div", { class: "mono", style: "display:flex; gap:8px; align-items:center" },
+        h("span", { class: "dot" + (on ? "" : " idle") }), a.machine, banned2 ? h("span", { class: "badge ban" }, "banned") : null),
+        h("div", { class: "faint", style: "font-size:12px; margin-top:2px" }, [country(a.country), a.ip].filter(Boolean).join(" · "))),
+      h("td", {}, h("div", { class: "chips" }, a.profiles.length ? a.profiles.map(q => personChip(q.id, q.name)) : h("span", { class: "faint" }, "no profiles"))),
+      h("td", { class: "faint", style: "white-space:nowrap" }, on ? h("span", { class: "badge play" }, "online") : when(a.last),
+        h("div", { style: "font-size:12px" }, a.visits + (a.visits === 1 ? " visit" : " visits"))),
+      h("td", {}, h("div", { class: "btns", style: "justify-content:flex-end" },
+        banned2 ? h("button", { class: "btn gold", onclick: () => confirmThen(`Unban computer ${a.machine}?`, "Unban", () => admin({ op: "unban", machine: a.machine, name: "computer " + a.machine })) }, "Unban")
+                : h("button", { class: "btn red", onclick: () => confirmThen(`Ban computer ${a.machine}? Nobody can play from it, whatever profile or address.`, "Ban", () => admin({ op: "ban", machine: a.machine, name: "computer " + a.machine, reason: "from the dashboard" })) }, "Ban"),
+        h("button", { class: "btn", onclick: () => confirmThen(`Forget computer ${a.machine}? Its account is erased and its friend codes can be used from any computer again.`, "Forget", () => admin({ op: "forget", machine: a.machine })) }, "Forget")))));
+  }
+}
+
+function renderBoards() {
+  const box = $("boards"), boards = D.boards || [];
+  $("c-boards").textContent = boards.length;
+  box.replaceChildren();
+  if (!boards.length) { box.append(h("div", { class: "empty" }, "No records yet. They arrive as players finish mansions online.")); return; }
+  for (const b of boards) {
+    const t = h("tbody", {});
+    b.records.forEach((r, i) => t.append(h("tr", {},
+      h("td", { class: "place" }, "#" + (i + 1)),
+      h("td", {}, r.id ? personChip(r.id, r.players.join(" & ")) : r.players.join(" & ")),
+      h("td", { class: "mono" }, r.score.toLocaleString()),
+      h("td", { class: "mono dim" }, clock(r.seconds)),
+      h("td", { class: "dim" }, r.secrets + "% secrets"),
+      h("td", { class: "faint", style: "white-space:nowrap" }, when(r.when)))));
+    box.append(h("div", { class: "board" },
+      h("div", { class: "bt" }, h("b", {}, b.mansion), h("span", { class: "dim" }, (recordModes[b.mode] || b.mode) + " · " + (difficulties[b.difficulty] || "")),
+        h("span", { class: "faint", style: "margin-left:auto; font-size:12px" }, b.count + (b.count === 1 ? " record" : " records"))),
+      h("table", {}, t)));
+  }
+}
 
 // ---------------------------------------------------------------------------------------------
 // One player, in the drawer
@@ -949,12 +1040,18 @@ function renderDrawer(fresh) {
 
   const copy = (text) => h("button", { class: "copy", title: "Copy", onclick: () => { navigator.clipboard && navigator.clipboard.writeText(text); toast("Copied " + text); } }, "⧉");
   const others = (info.names || []).filter(n => n !== info.name);
-  const machine = info.machine || (D.online_machines || {})[id] || "";
+  const account = accountOf(id, info.machine || (D.online_machines || {})[id] || "");
+  const machine = account ? account.machine : info.machine || (D.online_machines || {})[id] || "";
   const sameAddress = info.ip ? D.book.filter(q => q.id !== id && q.ip === info.ip) : [];
-  const sameMachine = machine ? D.book.filter(q => q.id !== id && q.machine === machine) : [];
+  const sameMachine = account ? account.profiles.filter(q => q.id !== id) : [];
+  const card = (D.cards || {})[id] || {};
+  const records = recordsOf(id);
   body.append(h("h4", {}, "Details"), h("div", { class: "kv" },
     h("span", { class: "k" }, "Player ID"), h("span", { class: "v mono" }, id, copy(id)),
-    h("span", { class: "k" }, "Computer"), h("span", { class: "v mono" }, machine || h("span", { class: "faint" }, "not sent by this version of the game")),
+    h("span", { class: "k" }, "Computer"), h("span", { class: "v mono" }, machine || h("span", { class: "faint" }, "not sent (an older version of the game)"), machine ? copy(machine) : null),
+    card.level != null ? [h("span", { class: "k" }, "Level"), h("span", { class: "v" }, String(card.level))] : null,
+    card.beaten != null ? [h("span", { class: "k" }, "Mansions beaten"), h("span", { class: "v" }, String(card.beaten))] : null,
+    records.length ? [h("span", { class: "k" }, "Leaderboard"), h("span", { class: "v" }, records.map(r => `#${r.place} ${r.mansion} (${r.mode})`).join(", "))] : null,
     h("span", { class: "k" }, "Address"), h("span", { class: "v mono" }, info.ip || "–", info.ip ? copy(info.ip) : null),
     h("span", { class: "k" }, "Country"), h("span", { class: "v" }, country(info.country) || "–"),
     others.length ? [h("span", { class: "k" }, "Also called"), h("span", { class: "v" }, others.join(", "))] : null,
@@ -963,6 +1060,10 @@ function renderDrawer(fresh) {
     p ? [h("span", { class: "k" }, "Games played"), h("span", { class: "v" }, String(p.games || 0))] : null,
     on ? [h("span", { class: "k" }, "Online for"), h("span", { class: "v" }, ago(D.now - row.since))] : null));
 
+  if (account) body.append(h("h4", {}, "Their computer"), h("div", { class: "kv" },
+    h("span", { class: "k" }, "First seen"), h("span", { class: "v" }, new Date(account.first * 1000).toLocaleString()),
+    h("span", { class: "k" }, "Last seen"), h("span", { class: "v" }, when(account.last)),
+    h("span", { class: "k" }, "Visits"), h("span", { class: "v" }, String(account.visits))));
   if (sameMachine.length) body.append(h("h4", {}, "Other profiles on the same computer"), h("div", { class: "chips" }, sameMachine.map(q => personChip(q.id, q.name))));
   if (sameAddress.length) body.append(h("h4", {}, "Others from the same address"), h("div", { class: "chips" }, sameAddress.map(q => personChip(q.id, q.name))));
 
@@ -990,7 +1091,12 @@ function renderDrawer(fresh) {
   else acts.push(h("button", { class: "btn red", onclick: () => confirmThen(`Ban ${who.name}? Their address and player ID are both blocked.`, "Ban", () => admin({ op: "ban", ...who, reason: "from the dashboard" })) }, "Ban"));
   if (allowed(info)) acts.push(h("button", { class: "btn", onclick: () => confirmThen(`Put ${who.name} through the VPN check again?`, "Yes", () => admin({ op: "unallow", ...who })) }, "VPN check again"));
   else acts.push(h("button", { class: "btn green", onclick: () => confirmThen(`Let ${who.name} in even if they look like a VPN?`, "Let in", () => admin({ op: "allow", ...who })) }, "Let in despite VPN"));
-  if (p && !on) acts.push(h("button", { class: "btn", onclick: () => confirmThen(`Forget ${who.name}? They leave the player book (bans stay). They come back if they connect again.`, "Forget", () => { admin({ op: "forget", id, name: who.name }); closeDrawer(); }) }, "Forget"));
+  if (machine) acts.push(machineBanned(machine)
+    ? h("button", { class: "btn gold", onclick: () => confirmThen(`Unban computer ${machine}?`, "Unban", () => admin({ op: "unban", machine, name: "computer " + machine })) }, "Unban computer")
+    : h("button", { class: "btn red", onclick: () => confirmThen(`Ban computer ${machine}? Nobody can play from it, whatever profile or address.`, "Ban computer", () => admin({ op: "ban", machine, name: "computer " + machine, reason: "from the dashboard" })) }, "Ban computer"));
+  if (pv(id)) acts.push(h("button", { class: "btn", onclick: () => confirmThen(`Take away ${who.name}'s picture? (For a picture that isn't fit to show; they can choose a new one.)`, "Take away", () => admin({ op: "unpicture", id })) }, "Remove picture"));
+  if (records.length) acts.push(h("button", { class: "btn", onclick: () => confirmThen(`Take ${who.name}'s ${records.length} record(s) off the online leaderboard?`, "Remove", () => admin({ op: "unrecord", id })) }, "Remove records"));
+  if (p && !on) acts.push(h("button", { class: "btn", onclick: () => confirmThen(`Forget ${who.name}? They leave the player book (bans and their computer's account stay). They come back if they connect again.`, "Forget", () => { admin({ op: "forget_player", id, name: who.name }); closeDrawer(); }) }, "Forget"));
   body.append(h("h4", {}, "Actions"), h("div", { class: "btns" }, acts));
 }
 

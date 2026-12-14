@@ -349,10 +349,19 @@ void FlinchOccasionallyFrameProc(SpritePtr spriteP, FramePtr curFrameP, long *fr
     }
 }
 
+/*  Random numbers for decoration only (statues flinching, paintings, lightning, thunder). In a game
+    on several computers these come from this computer's own generator: such sprites can sit in
+    layers that differ between the computers (backgrounds drawn into the room's picture), and
+    the game's shared numbers must be used up alike on every computer. Alone, as the original. */
+static int DecorRandom(int min, int max)
+{
+    return NetGameActive() ? GetCosmeticRandom(min, max) : GetRandom(min, max);
+}
+
 void RandomFlinchFrameProc(SpritePtr spriteP, FramePtr curFrameP, long *frameIndex)
 {
     (void)spriteP; (void)curFrameP;
-    *frameIndex = GetRandom(1, 35) == 10 ? 1 : 0;
+    *frameIndex = DecorRandom(1, 35) == 10 ? 1 : 0;
 }
 
 // ---------------------------------------------------------------------------
@@ -364,7 +373,7 @@ void LightningFlashFrameProc(SpritePtr spriteP, FramePtr curFrameP, long *frameI
 
     (void)curFrameP;
     if (!spriteP->isVisible) {
-        if (GetRandom(1, 45) == 7) {
+        if (DecorRandom(1, 45) == 7) {
             playThunderSound(spriteP);
             SWSetSpriteVisible(spriteP, true);
             SWSetSpriteFrameAdvance(spriteP, 1);
@@ -422,7 +431,7 @@ void TitleScreenFlashFrameProc(SpritePtr spriteP, FramePtr curFrameP, long *fram
 /// Thunder at a random distance: farther away is quieter and lower.
 void playThunderSound(SpritePtr spriteP)
 {
-    int distance = GetRandom(1, 30);
+    int distance = DecorRandom(1, 30);
     short position = GetStereoPositionOfSprite(spriteP, &gSpriteWorldP->workAreaRect);
 
     MMPlaySoundDetailed(0x3a, position >= 0, 1, (short)(distance * 5.0 / -3.0 + (gSoundVolume * 3) / 4),
@@ -435,12 +444,12 @@ void InGameLightningFrameProc(SpritePtr spriteP, FramePtr curFrameP, long *frame
 
     (void)curFrameP; (void)frameIndex;
     if (!spriteP->isVisible) {
-        if (GetRandom(1, 120) == 7) {
+        if (DecorRandom(1, 120) == 7) {
             playThunderSound(spriteP);
             SWSetSpriteVisible(spriteP, true);
             SWSetSpriteFrameAdvance(spriteP, 1);
             SWSetSpriteFrameAdvanceMode(spriteP, kNoLoopingMode);
-            miscP->lightningFirstFrame = GetRandom(0, 3) << 2;
+            miscP->lightningFirstFrame = DecorRandom(0, 3) << 2;
             miscP->lightningFrame = 0;
             SWSetCurrentFrameIndex(spriteP, miscP->lightningFirstFrame);
         }
@@ -807,9 +816,9 @@ void AnimatedPaintingFrameProc(SpritePtr spriteP, FramePtr curFrameP, long *fram
     }
     else if (*frameIndex == spriteP->maxFrames - 1 || *frameIndex == 0) {
         SWSetSpriteFrameAdvance(spriteP, 0);
-        paintingP->frameTimer = GetRandom(paintingP->minDelay, paintingP->maxDelay);
+        paintingP->frameTimer = DecorRandom(paintingP->minDelay, paintingP->maxDelay);
         if (spriteP->userData == 0x80 && *frameIndex == spriteP->maxFrames - 1)
-            paintingP->frameTimer = GetRandom(15, 35);
+            paintingP->frameTimer = DecorRandom(15, 35);
     }
 }
 

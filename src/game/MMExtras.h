@@ -166,8 +166,10 @@ short GetExtraSoundIndex(int which);
 void InitControllers(void);
 Boolean HandleControllerEvent(SDL_Event *event);
 void ControllerFrame(void);
+void ControllerReleaseAll(void);
 Boolean IsControllerConnected(void);
 int  GetNumControllers(void);
+Boolean ControllerSlotConnected(int slot);     ///< controller slot (0 = controller 1) has one plugged in
 /// Light tap, heavy door rumble, sharp jolt.
 enum { kRumbleTap, kRumbleHeavy, kRumbleJolt };
 void Rumble(int kind);
@@ -200,8 +202,16 @@ Boolean IsLocalRelayGame(void);
 void MultiplayerSplitPlayerStarting(int player);
 void MultiplayerSplitEnded(void);
 int  GetActivePlayer(void);
-/// Characters players can choose. Jack 2 and Henry 2 are placeholders until they get their own art.
-enum { kCharacterJack, kCharacterHenry, kCharacterJack2, kCharacterHenry2, kNumCharacters };
+/// The characters. Each place has its own (player 1 Jack, 2 Clover, 3 Ember, 4 Frost: Jack's sprites
+/// recoloured); some places may also choose an optional character (today: Henry, for player 2 in a
+/// 2-player game). The numbers are saved and sent over the network: add new ones at the end.
+enum { kCharacterJack, kCharacterClover, kCharacterEmber, kCharacterFrost, kCharacterHenry, kNumCharacters };
+enum { kNumPlaceCharacters = 4 };       ///< one per place, in place order
+int  PlaceCharacterChoices(int player, int numPlayers, int *choices);
+int  ResolvePlaceCharacter(int player, int numPlayers, int wanted);
+int  GetPreferredCharacter(void);
+void SetPreferredCharacter(int character);
+const char *GetCharacterSpriteFolder(int character);
 const char *GetCharacterName(int player);
 const char *GetCharacterNameByIndex(int character);
 int  GetPlayerCharacter(int player);
@@ -217,6 +227,10 @@ int  MultiplayerConnectOnline(int netMode, Boolean host, Boolean isPublic, const
 void ShowMissingMansionMessage(void);
 // The multiplayer screen (MMMultiplayerScreen.c)
 void EnterMultiplayerScreen(void);
+void TitleScreenWatchInvites(void);
+void GameLog(const char *format, ...);    ///< a line in the log, with the time (multiplayer events)
+void DoPlayersDialog(void);
+void TitleScreenStopWatchingInvites(void);
 void EnterMultiplayerScreenAgain(void);
 void HandleMultiplayerScreenCallback(void);
 Boolean IsMultiplayerScreenActive(void);
@@ -249,6 +263,9 @@ SpritePtr AddKeyBoxButtonToLayer(SpriteLayerPtr layerP, const char *label, short
 void MultiplayerGameStarted(void);
 void MultiplayerGameEnded(void);
 void MultiplayerNextTurn(void);
+int  MultiplayerPlayersRemaining(void);
+Boolean MultiplayerPlayerIsGone(int player);
+void MultiplayerPlayerLeft(int player);     ///< every computer, at the same frame (MMNet.c)
 void MultiplayerNoteWebVictim(SpritePtr spiderP);
 SpritePtr NewWebTrappedHeroForSpider(SpritePtr spiderP);
 void GetLootSplitText(char *text, size_t size);
@@ -280,6 +297,7 @@ int  SplitCurrentPlayer(void);
 void SplitScreenBegin(short levelNumber);
 void SplitRunFrame(void);
 Boolean SplitPumpPlayerEvents(void);
+Boolean SplitPauseMenuIsOpen(void);
 Boolean SplitPostEvent(const SDL_Event *e);
 Boolean SplitGiveOSTime(void);
 Boolean SplitTakeGameEnd(void);
@@ -292,6 +310,10 @@ int  SplitContinueSave(const char *path);
 // Split screen co-op: what one player does happens in everyone's game (MMCoopSync.c)
 void CoopSyncShareState(void (*share)(void *, size_t));
 void CoopSyncReset(void);
+Boolean CoopShieldsPerPlayer(void);
+void CoopShieldPickedUp(void);
+void CoopGiveTeamShields(void);
+void CoopShowSaveStatue(void);
 void CoopSyncApply(void);
 void CoopPostLeverPulled(SpritePtr leverP);
 void CoopPostSwitchPressed(SpritePtr switchP);
@@ -396,6 +418,13 @@ typedef struct OnlineGame {
     int     character;
     int     numPlayers;         ///< in the host's waiting room so far
 } OnlineGame;
+typedef struct OnlineInvite {      ///< a host asking this player into their game
+    char    code[32];
+    char    hostName[64];
+    char    hostID[16];
+    int     mode;
+    char    save[48];           ///< the team save it continues ("" for a new game)
+} OnlineInvite;
 typedef struct OnlineFriend {
     char    id[16];
     char    name[64];
@@ -406,13 +435,19 @@ typedef struct OnlineFriendStatus {
     char    name[64];
     char    code[32];           ///< the game they are hosting, if any
     Boolean online;
+    char    pv[16];             ///< their picture's version on the lobby ("" none)
+    int     level, beaten;      ///< their card (lobbies from before pictures: 0)
 } OnlineFriendStatus;
 const char *OnlineProfileID(const char *profile);
 const char *OnlineMyID(void);
+const char *OnlineMachineID(void);
+const char *OnlineNewMachineID(void);
+Boolean OnlineUseMachineID(const char *typed);
 int  OnlineGetFriends(OnlineFriend *out, int max);
 int  OnlineGetRecentPlayers(OnlineFriend *out, int max);
 Boolean OnlineIsFriend(const char *id);
 Boolean OnlineNormalizeID(const char *typed, char *out);
+Boolean OnlineSetProfileID(const char *profile, const char *typed);  ///< moving to another computer: the ID it had there
 Boolean OnlineAddFriend(const char *id, const char *name);
 void OnlineRemoveFriend(const char *id);
 void OnlineNoteRecentPlayer(const char *id, const char *name);
@@ -440,13 +475,89 @@ const char *OnlinePeerID(void);
 const char *OnlinePeerName(void);
 void OnlineClearError(void);
 int  OnlineGetGames(OnlineGame *out, int max);
+int  LiveWaitTypedDigit(void);                                   ///< a waiting dialog's poll: 1-9 typed (MMDialogs.c)
+void OnlineInvitePlayer(const char *id, const char *saveName);  ///< hosting: ask them in
+int  OnlineGetInvites(OnlineInvite *out, int max);              ///< who has asked this player in
 Boolean OnlineFriendStatusFor(const char *id, OnlineFriendStatus *out);
+void OnlineSendLine(const char *line);                          ///< to the lobby, when connected
+Boolean OnlineLobbyHasPictures(void);
+
+/// Players' pictures (MMPictures.c): 100x100, any photo cropped; shared through the lobby.
+#define kPictureSize 100
+typedef struct PictureImage {
+    int     w, h;
+    Uint8  *rgba;
+} PictureImage;
+Boolean PictureIsImageFile(const char *name);
+Boolean PictureLoadFile(const char *path, PictureImage *img, char *why, size_t whySize);
+void    PictureFree(PictureImage *img);
+Boolean PictureRotate(PictureImage *img);
+void    PictureCrop(const PictureImage *img, float left, float top, float side, Uint8 *out, int size);
+Boolean PictureSaveOwn(const char *id, const Uint8 *rgba);
+Boolean PictureWriteJPEG(const char *path, const Uint8 *rgba, int w, int h, int quality);
+void    PictureRemoveOwn(const char *id);
+Boolean PictureHasFile(const char *id);
+Boolean PictureIsOwnPicture(const char *id);        ///< a picture of their own (not the character)
+Boolean PictureUploadPending(const char *id);
+unsigned int PictureTexture(const char *id);        ///< a GL texture: their picture or their character
+unsigned int PictureMakeTexture(const Uint8 *rgba, int w, int h);
+int     PictureDefaultCharacter(const char *id);
+void    PictureNoteVersion(const char *id, const char *pv);
+void    PicturesLobbyWelcome(Boolean hasPictures);
+void    PicturesPoll(const char *myID, void (*send)(const char *line));
+void    PicturesReceived(const char *id, const char *pv, const char *base64);
+void    PicturesUploadAnswer(const char *myID, const char *pv, const char *why);
+const char *PicturesUploadError(void);
+void    PicturesForgetTextures(void);
+void    PictureRoundCorners(Uint8 *rgba, int size, float radius);
+/// The friends screen (MMFriendsScreen.c).
+void    DoFriendsScreen(void);
+Boolean RunFriendsScreen(Boolean canJoin, char *joinCode, size_t size);
+int     PlayerLevel(const LifetimeStats *s);
+
+/// The online leaderboard (MMOnline.c sends and fetches, MMLeaderboard.c decides and shows).
+#define kOnlineBoardSize 10
+typedef struct OnlineRecord {
+    char    mansion[64];
+    char    mkey[17];           ///< a hash of the mansion's rooms (LeaderboardMansionKey)
+    int     difficulty;         ///< 0 Easy, 1 Normal, 2 Hard
+    const char *mode;           ///< "solo", "coop", "arcade", "race"
+    long    score, seconds;
+    int     secrets;            ///< percent
+    int     numPlayers;
+    char    players[kMaxPlayers][64];
+    char    build[32];
+} OnlineRecord;
+typedef struct OnlineRecordLine {
+    char    players[kMaxPlayers][32];
+    int     numPlayers;
+    long    score, seconds;
+    int     secrets;
+} OnlineRecordLine;
+typedef struct OnlineBoard {
+    char    mode[8];
+    int     count;
+    OnlineRecordLine lines[kOnlineBoardSize];
+} OnlineBoard;
+int     OnlineSendRecord(const OnlineRecord *r, char *why, size_t whySize);
+void    LeaderboardNewGame(void);
+void    LeaderboardContinuedGame(void);
+void    LeaderboardNoteCheat(void);
+const char *LeaderboardWhyNot(void);
+const char *LeaderboardMansionKey(void);
+const char *LeaderboardKnownKey(const char *mansion);
+void    LeaderboardMansionBeaten(char *line, size_t size);
+void    LeaderboardShowRecords(const char *mansion, int difficulty);     // (MMRecordsScreen.c)
+extern Boolean gOpenOnlineRecords;                                     // (HighScores.c)
+int     OnlineGetRecords(const char *mansion, const char *mkey, int difficulty, OnlineBoard *boards, int max,
+                         char *why, size_t whySize);
 void OnlineShareState(void (*share)(void *, size_t));
 
 // Chat with the other computer's player (MMChat.c)
 #define kChatMaxLength 120
 void ChatNoteGameStarting(char names[][64], int numPlayers, int localPlayer, Boolean online);
 void ChatReceived(const char *name, const char *text, int player);
+void ChatNotice(const char *text);
 Boolean ChatAvailable(void);
 Boolean ChatIsTyping(void);
 Boolean ChatHandleEvent(const SDL_Event *event);
@@ -470,6 +581,7 @@ typedef struct MultiSaveInfo {
     char    turnID[16];
 } MultiSaveInfo;
 const char *MultiSaveFolderForCurrentGame(int mode);
+Boolean MultiSaveNewestWithPlayer(int mode, const char *id, MultiSaveInfo *out);
 Boolean MultiSaveWrite(int mode, const char *saveName);
 int  MultiSaveList(int mode, char ids[][16], int count, MultiSaveInfo *out, int max);
 int  MultiSaveListForCurrentGroup(int mode, MultiSaveInfo *out, int max);
@@ -521,12 +633,25 @@ void MultiplayerMansionOpened(void);
 void NetSetContinueSave(const char *path);
 const char *NetContinuedSavePath(void);
 const char *NetLastSaveName(void);
+#define kNetEventPlayerLeft 0x70     ///< + player (0-3): they left, taken out at this frame everywhere
 #define kNetEventDebugKill  0x7e     ///< the F6 testing key (MM_DEBUG_CHEATS), sent like a replay event
 Boolean NetGameActive(void);
 Boolean NetIsConnected(void);
 Boolean NetIsFollower(void);
 int  NetLocalPlayer(void);
 Boolean NetPump(void);
+Boolean NetPlayedTogether(void);
+Boolean MapOrPauseMustWait(Boolean pause);   ///< several computers, mid-frame: later (MidnightMansion.c)
+Boolean InSharedGameFrame(void);             ///< several computers, mid-frame (MidnightMansion.c)
+void RenderRoomForPicture(short levelNumber, void (*take)(short levelNumber));
+void MapNoteSharedRoom(void);                ///< several computers: a picture of the room for the map (GameMap.c)
+extern Boolean gTakingMapPicture;            ///< a room's picture for the map is being drawn (GameMap.c)
+void    NetDebugNote(const char *format, ...);    ///< testing aid: a line in the checksum dump  ///< a game on several computers (also once the others have gone)
+void    NetCrashNote(void);                      ///< the game is going down: the network logs to the disk
+void    NetKeepAlive(void);
+enum { kStatusPlaying = 0, kStatusInOptions = 1, kStatusPaused = 2 };
+void    NetSetStatus(Uint8 status);     ///< in Options, paused...: the others see it while they wait
+Uint8   NetPlayerStatus(int player);     ///< often, even in dialogs: "still here" to the others, and sends what's waiting
 Boolean NetHostGame(void);
 Boolean NetJoinGame(void);
 Boolean NetClientWaitForStart(void);
@@ -555,5 +680,25 @@ Boolean DoChooseOtherPlayerDialog(const char *title, char exclude[][64], int num
                                   size_t size);
 int  MMDoRandomMansionDialog(void);
 void MMDoTrophyRoom(void);
+
+// Mansion pictures (MMMansionPictures.c)
+void MansionPictureKey(const char *mansion, char *key, size_t size);
+const char *MansionPicturePath(const char *mansion);
+const char *SavePicturePath(const char *savePath);
+void MansionPicturesGameStarted(short levelNumber);
+void MansionPicturesBetweenFrames(void);
+void MansionPicturesSaveMade(const char *savePath);
+
+// Choosing a mansion to play together (MMMansionChooser.c)
+enum { kChoseNothing, kChoseStandard, kChoseCustom, kChoseSave };
+typedef struct MansionChoice {
+    int     kind;
+    short   standard;           ///< kChoseStandard: its number (GetMansionNameFromIndex)
+    int     difficulty;         ///< (0 Easy, 1 Normal, 2 Hard)
+    char    custom[256];        ///< kChoseCustom: its name
+    MultiSaveInfo save;         ///< kChoseSave
+} MansionChoice;
+#define kMansionChooserCustomOnly (-2)  ///< (saveMode: the title screen's Custom Mansions)
+Boolean RunMansionChooser(int saveMode, MansionChoice *choice);
 
 #endif

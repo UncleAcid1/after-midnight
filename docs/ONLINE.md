@@ -85,7 +85,14 @@ second:
 Left/Right (or 1-4) switch lists, Up/Down choose. A ban blocks both the player's address and
 their player ID, so a new address or a new profile alone doesn't get them back in. For
 scripts: `mmhd-admin list`, `mmhd-admin ban <address or ID>`, `mmhd-admin unban ...`,
-`mmhd-admin vpn on|off`. Bans and settings are kept in `/var/lib/mmhd-lobby/server.json`
+`mmhd-admin vpn on|off`, `mmhd-admin unrecord <ID>` (online records). Under the Players list
+(and Turned away) is the chosen player's computer ID, with how many profiles are connected from
+that computer; `mmhd-admin list` shows it as a column. A ban from these lists bans the computer
+too. **5 Computers** lists every computer remembered (newest first): **F** forgets one (erases
+its account; its friend codes can be used from any computer again, e.g. for a player whose
+computer died), **B** bans it whatever profile or address it uses. From scripts:
+`mmhd-admin computers`, `mmhd-admin forget <computer ID>`, `mmhd-admin ban-computer <computer ID>`
+(`mmhd-admin unban <computer ID>` lifts it). Bans and settings are kept in `/var/lib/mmhd-lobby/server.json`
 across restarts.
 
 ### The dashboard
@@ -99,11 +106,15 @@ server has seen (search by name, ID, address or computer); recent activity; and 
 away / Banned / Let in lists. Click any player for their page: every name they've used, ID,
 address, country, first and last seen, visits, games played, friends (★ both ways), who
 added them, who they played with, other profiles from the same address or computer, your
-own notes, and Disconnect / Ban / Let in / Forget. Everything asks "are you sure?" first.
+own notes, and Disconnect / Ban / Let in / Forget (from the player book only). Everything asks "are you sure?" first.
 
-Each player's picture is a little ghost made from their player ID (the same ID always gets
-the same ghost); the game has no profile pictures to send. "Computer" fills in once the game
-sends a computer ID in its hello (`"machine"`; this version of the game doesn't yet).
+Players show with the picture they chose in the game; those without one get a little ghost
+made from their player ID (the same ID always gets the same ghost). A player's page also has
+their computer (its ID, first and last seen, the other profiles on it), their level and
+mansions beaten, and their leaderboard places, with **Ban computer**, **Remove picture** (one
+that isn't fit to show) and **Remove records**. Two more panels list every **computer** the
+server remembers (Ban, Forget: its friend codes are free again) and the **online
+leaderboard**, newest boards first. Games older than the computer ID show "not sent" there.
 
 The player book is kept in `/var/lib/mmhd-lobby/players.json` (up to 20,000 players; the
 longest-unseen are forgotten past that). It holds addresses and who's friends with whom:
@@ -174,12 +185,15 @@ A connection starts in lobby mode: one JSON object per line.
 
 | From the game | From the server |
 |---|---|
-| `hello` (protocol version, the player's ID and name) | `welcome` (message of the day) |
+| `hello` (protocol version, the player's ID and name, the computer's ID, after a new ID the old one to forget) | `welcome` (message of the day) |
 | `list` (the player's friends' IDs), every 3 s while the list is shown | `games` (public games and friends' private ones, and each friend's status) |
 | `host` (game type, public or private, character) | `hosted` (the game's code, `RAVEN-4821`) |
 | `join` (a code, or a friend's ID) | to the host: `incoming` (a ticket and who it is) |
 | `attach` (the host, on a new connection: the ticket) | `paired` to both sides, or `error` |
 | `start` / `cancel` (the host) | `started` / `cancelled` |
+| `invite` (the host: a player's ID, and the team save it continues) | in that player's `games`: `invites` (while the game has room) |
+| `record` (a beaten mansion: name, its key, difficulty, way of playing, score, time, secrets, players) | `recorded` (its place, 0 if not on the board) or `record_refused` |
+| `top` (a mansion's name and key, a difficulty) | `top` (its boards: the best 10 of each way of playing) |
 
 The host's game is the hub, as on a local network: each guest gets a connection of its own to
 it. For every joiner the host opens one more connection to the server and `attach`es it with
@@ -195,6 +209,22 @@ friends); anyone else needs the code. Profile names are shown to strangers, so t
 strips anything unprintable and cuts them to 24 characters. It refuses more than 16
 connections from one address and drops a connection that sends an over-long line.
 
+## The online leaderboard
+
+The server keeps the records in `leaderboard.json` in its state folder
+(`/var/lib/mmhd-lobby/`): a board for each mansion, difficulty and way of playing (`solo`,
+`coop`, `arcade`; `race` is accepted but the game doesn't send races yet), the best 50 of each,
+highest score first, then the fastest time. A mansion is known by a key the game makes from its
+rooms (16 hex digits), so a changed copy of a mansion has a board of its own; asked by name
+without a key, the server shows the key most records were sent with (the mansion as shipped).
+Every value is checked (score, time from 5 seconds to 100 hours, secrets 0-100%, 1 to 4
+players, "solo" with exactly one), and a player can send at most 6 records in 10 minutes, an
+address 30 an hour. The game only sends records from games played as shipped, but a changed
+program could send anything: `mmhd-admin unrecord <ID>` takes a player's records off every
+board. In the game the records show from the High Scores screen and Choose a Mansion
+(`docs/EXTRAS.md`, "Online records"). To try it with a lobby on your own computer,
+`MM_DEBUG_LEADERBOARD=1` sends records even with testing aids on.
+
 ## Player IDs and friends
 
 Every player profile gets an ID the first time it's needed: 12 characters from an alphabet
@@ -202,7 +232,54 @@ without look-alikes, `ABCD-EFGH-JKLM` (`Player IDs.txt`). It's the profile's fri
 what multiplayer saves are filed under. Typing a code is forgiving: spaces, dashes, O for 0 and
 I or L for 1 are all accepted. Friends and recent players are per profile, in
 `Friends/<ID>.txt`. Adding a friend is one-sided (like following): they see your private games
-once they add you back.
+once they add you back. Multiplayer > Online > Friends opens the Players & Friends screen
+(`MMFriendsScreen.c`): a friend who hosts has a Join button there, which goes straight into
+their game.
+
+**Moving to another computer.** The ID belongs to the profile, so a player keeps theirs: on the
+new computer, the "Moved from another computer?" link on the Players & Friends profile card
+(Options > Players & Friends, or Multiplayer > Online > Friends) takes the old code. The profile's friends file and team saves are renamed to it; copy the old computer's
+`Multiplayer Saves` folder (next to the preferences) across too, and the team's saves carry on
+there.
+
+**The computer's ID and accounts.** Each computer also makes a random ID of its own, once
+(`XXXX-XXXX-XXXX` from 0-9 and A-Z, in `Machine ID.txt` next to the preferences; on the PS3 in
+the game's save folder). It isn't based on any hardware serial number. Every profile on that
+computer sends the same one in its hello as `"machine"`: `{"op":"hello","proto":1,"id":"...",
+"name":"...","machine":"..."}`. The protocol number stays 1 (an older server ignores the extra
+field, an older game just doesn't send it). The server accepts 1-64 characters from letters,
+digits and `_ . : -` (anything else counts as none). Only the server's owner sees it, in
+`mmhd-admin`; it's never sent to other players, so it works like a password for the computer.
+
+The server remembers each computer as an **account** (`accounts.json` in its state folder):
+first and last seen, visits, address and country, and the profiles played on it. **A friend
+code belongs to the first computer that uses it**: from any other computer the hello is refused
+("This friend code belongs to another computer. Moved computers? ..."), and from an older game
+that sends no computer ID, "update the game". So nobody can play as someone else, change their
+picture or send records under their name by typing their friend code. A computer unseen for a
+year lets its friend codes go. Limits: 24 friend codes per computer, 10 new computers per
+address an hour (more still play, but aren't remembered), 200,000 computers (the longest unseen
+are forgotten first).
+
+"This computer's ID" on the Players & Friends profile card shows the ID, with:
+- **Get a New ID**: it warns first that the lobby then no longer knows the computer and its
+  account there is erased (friend codes and saves on the computer stay). The next hello carries
+  `"forget":"<the old ID>"` and the server erases that account; the profiles are then remembered
+  under the new ID. (The game keeps asking until the lobby has welcomed it.)
+- **Use My Old Computer's ID**: for someone who moved computers (with "Moved from another
+  computer?" for their friend code): the new computer takes the old one's ID, and both share
+  one account. The new computer's own ID is forgotten the same way.
+
+Another copy of the game already running keeps sending the old ID until it restarts. The
+server's owner can forget a computer (its friend codes are then free for any computer) or ban
+it: see mmhd-admin above.
+
+**Invitations.** A host online invites friends who are online from the waiting screen (each
+one's number). When the host has a team save of that game type, its players are invited at
+once, so once they're in the host can continue it. An invitation shows on the invited
+player's main menu (the title screen listens to the lobby while the profile has friends or
+recent players): "Ann invited you to continue "Hint House" together. Join?" Joining goes
+straight into the host's game.
 
 ## Not done (ideas for later)
 

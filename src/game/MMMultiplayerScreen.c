@@ -32,14 +32,14 @@
 
 enum { kPhaseRising, kPhaseMenu, kPhaseSinking };
 enum { kModeRelay, kModeTwin, kModePhantoms, kNumModes };
-enum { kViewGames, kViewLobby, kViewOnline, kViewFriends };
+enum { kViewGames, kViewLobby, kViewOnline };
 
 /// What each row on the right does.
 enum {
     kRowHeader, kRowLocalGame, kRowFoundGame, kRowHost, kRowJoinAddress, kRowSearching,
     kRowPlayer, kRowAddPlayer, kRowRemovePlayer, kRowChooseMansion, kRowCustomMansion, kRowBackToGames,
     kRowGoOnline, kRowOnlineGame, kRowHostPublic, kRowHostPrivate, kRowJoinCode, kRowGoFriends, kRowLobbyAddress,
-    kRowAddFriend, kRowFriend, kRowRecent, kRowBackToOnline, kRowInfo, kRowContinueSave, kRowControllers
+    kRowFriend, kRowInfo, kRowContinueSave, kRowControllers
 };
 
 typedef struct ModeInfo {
@@ -103,8 +103,6 @@ static struct {
     int         numOnline;
     OnlineFriend friends[kMaxOnlineFriends];
     int         numFriends;
-    OnlineFriend recent[8];
-    int         numRecent;
     MultiSaveInfo saves[3];     ///< the lobby's players' saved games (Co-op)
     int         numSaves;
     char        savesKey[400];
@@ -181,6 +179,39 @@ static void FillMissingProfiles(void)
     }
 }
 
+static void SaveLobby(void);
+
+/// Each place's character: its own (Jack, Clover, Ember, Frost), or player 2's choice of Henry in a
+/// 2-player game.
+static void UpdateCharacters(void)
+{
+    int p;
+
+    for (p = 0; p < kMaxPlayers; p++)
+        gMP.characters[p] = ResolvePlaceCharacter(p, gMP.numPlayers, p == 1 ? GetPreferredCharacter() : p);
+}
+
+/// Whether a place has more than one character to choose from.
+static Boolean CanChooseCharacter(int player)
+{
+    int choices[kNumCharacters];
+
+    return PlaceCharacterChoices(player, gMP.numPlayers, choices) > 1;
+}
+
+/// The next character a place may play (player 2: Clover, Henry, Clover...).
+static void NextCharacter(int player)
+{
+    int choices[kNumCharacters], n = PlaceCharacterChoices(player, gMP.numPlayers, choices), i;
+
+    for (i = 0; i < n && choices[i] != gMP.characters[player]; i++)
+        ;
+    gMP.characters[player] = choices[(i + 1) % n];
+    if (player == 1)
+        SetPreferredCharacter(gMP.characters[player]);
+    SaveLobby();
+}
+
 static void LoadLobby(void)
 {
     FILE *file = fopen(GetAppSupportPath("Multiplayer.txt"), "r");
@@ -199,8 +230,8 @@ static void LoadLobby(void)
             gMP.numPlayers = SDL_clamp(atoi(value), 2, kMaxPlayers);
         else if (sscanf(key, "profile_%d", &p) == 1 && p >= 1 && p <= kMaxPlayers)
             snprintf(gMP.profiles[p - 1], sizeof(gMP.profiles[0]), "%s", value);
-        else if (sscanf(key, "character_%d", &p) == 1 && p >= 1 && p <= kMaxPlayers)
-            gMP.characters[p - 1] = SDL_clamp(atoi(value), 0, kNumCharacters - 1);
+        else if (strcmp(key, "character_2") == 0)        // player 2's choice (Henry); the others follow their place
+            SetPreferredCharacter(SDL_clamp(atoi(value), 0, kNumCharacters - 1));
         else if (sscanf(key, "controls_%d", &p) == 1 && p >= 1 && p <= kMaxPlayers)
             gMP.inputs[p - 1] = SDL_clamp(atoi(value), 0, kNumSplitInputs - 1);
     }
@@ -336,16 +367,16 @@ void EnterMultiplayerScreen(void)
         // who plays: this profile first, then whoever played last time
     if (gMP.numPlayers < 2) {
         gMP.numPlayers = 2;
-        gMP.characters[0] = kCharacterJack;
-        gMP.characters[1] = kCharacterHenry;
-        gMP.characters[2] = kCharacterJack2;
-        gMP.characters[3] = kCharacterHenry2;
             // the first time: player 1 on the controller that runs the menus, then the other
             // controllers, then the keyboard
         if (IsControllerConnected()) {
-            int first = ControllerMenuPad() >= 1 && ControllerMenuPad() <= GetNumControllers() ? ControllerMenuPad() - 1 : 0;
+            int first = ControllerSlotConnected(ControllerMenuPad() - 1) ? ControllerMenuPad() - 1 : 0, second;
+            while (first < 3 && !ControllerSlotConnected(first))
+                first++;
+            for (second = 0; second < 4 && (second == first || !ControllerSlotConnected(second)); second++)
+                ;
             gMP.inputs[0] = kSplitInputPad1 + first;
-            gMP.inputs[1] = GetNumControllers() > 1 ? kSplitInputPad1 + (first == 0 ? 1 : 0) : kSplitInputKeyboard;
+            gMP.inputs[1] = second < 4 ? kSplitInputPad1 + second : kSplitInputKeyboard;
         } else {
             gMP.inputs[0] = kSplitInputKeyboard;
             gMP.inputs[1] = kSplitInputKeyboardLeft;
@@ -358,6 +389,7 @@ void EnterMultiplayerScreen(void)
             gMP.inputs[i] = kSplitInputPad1 + i;
 #endif
     }
+    UpdateCharacters();
         // player 1 is whoever is signed in
     SWCopyPascalStringToCString((ConstStringPtr)gCurrentPlayerName, name);
     for (i = 1; i < gMP.numPlayers; i++)
@@ -425,14 +457,14 @@ static void SpawnBird(void)
 
     if (masterP == NULL)
         return;
-    flockSize = GetRandom(1, 10) <= 7 ? 1 : GetRandom(2, 4);
+    flockSize = GetCosmeticRandom(1, 10) <= 7 ? 1 : GetCosmeticRandom(2, 4);
         // mostly where the sky shows: above the panels, below them, now and then behind them
-    switch (GetRandom(1, 6)) {
-        case 1: case 2: case 3: case 4: flockY = GetRandomFloat(20.0f, 150.0f); break;
-        case 5:                 flockY = GetRandomFloat(862.0f, 880.0f); break;
-        default:                flockY = GetRandomFloat(160.0f, 780.0f); break;
+    switch (GetCosmeticRandom(1, 6)) {
+        case 1: case 2: case 3: case 4: flockY = GetCosmeticRandomFloat(20.0f, 150.0f); break;
+        case 5:                 flockY = GetCosmeticRandomFloat(862.0f, 880.0f); break;
+        default:                flockY = GetCosmeticRandomFloat(160.0f, 780.0f); break;
     }
-    scale = GetRandomFloat(0.35f, 0.75f);
+    scale = GetCosmeticRandomFloat(0.35f, 0.75f);
     for (i = 0; i < flockSize; i++) {
         if (SWCloneSprite(masterP, &birdP, NULL, 0) != kNoError || birdP == NULL)
             return;
@@ -446,13 +478,13 @@ static void SpawnBird(void)
         SWSetSpriteTranslucencyLevel(birdP, 0xd800);
         SWSetSpriteFlipX(birdP, true);
         SWSetSpriteFrameAdvanceMode(birdP, kPatrollingMode);
-        SWSetSpriteFrameTime(birdP, (short)GetRandom(70, 110));
+        SWSetSpriteFrameTime(birdP, (short)GetCosmeticRandom(70, 110));
         SWSetSpriteFrameAdvance(birdP, 1);
-        SWSetCurrentFrameIndex(birdP, GetRandom(0, birdP->maxFrames - 1));
-        birdP->userData = (long)(flockY + (float)i * GetRandomFloat(10.0f, 22.0f));
-        birdP->miscFloat = GetRandomFloat(1.3f, 2.6f) * (0.6f + scale);
-        birdP->misc1.n = GetRandom(0, 360);
-        SWSetSpriteLocation(birdP, -80.0f - (float)i * GetRandomFloat(22.0f, 40.0f), (float)birdP->userData);
+        SWSetCurrentFrameIndex(birdP, GetCosmeticRandom(0, birdP->maxFrames - 1));
+        birdP->userData = (long)(flockY + (float)i * GetCosmeticRandomFloat(10.0f, 22.0f));
+        birdP->miscFloat = GetCosmeticRandomFloat(1.3f, 2.6f) * (0.6f + scale);
+        birdP->misc1.n = GetCosmeticRandom(0, 360);
+        SWSetSpriteLocation(birdP, -80.0f - (float)i * GetCosmeticRandomFloat(22.0f, 40.0f), (float)birdP->userData);
         SWSetSpriteMoveProc(birdP, BirdMoveProc);
         SWSetSpriteMoveTime(birdP, 16);
     }
@@ -539,13 +571,13 @@ static int AskControls(int player, Boolean adding)
 #endif
         if (input == kSplitInputKeyboardLeft && !ModeIsSplit() && gMP.inputs[player] != input)
             continue;
-        if (pad >= GetNumControllers() && (gMP.inputs[player] != input || adding))
+        if (!ControllerSlotConnected(pad) && (gMP.inputs[player] != input || adding))
             continue;
         if (input == kSplitInputKeyboard)
             snprintf(labels[n], sizeof(labels[n]), "%s", ModeIsSplit() ? "Arrow keys (the keys set in Options)" : "Keyboard");
         else if (input == kSplitInputKeyboardLeft)
             snprintf(labels[n], sizeof(labels[n]), "W A S D keys (F jump, G action, Tab map)");
-        else if (pad < GetNumControllers())
+        else if (ControllerSlotConnected(pad))
             snprintf(labels[n], sizeof(labels[n]), "Controller %d: %.18s", pad + 1, ControllerPadName(pad));
         else
             snprintf(labels[n], sizeof(labels[n]), "Controller %d (not plugged in)", pad + 1);
@@ -616,11 +648,13 @@ static void AddPlayer(void)
     if (p >= kMaxPlayers)
         return;
     gMP.numPlayers++;
+    UpdateCharacters();
     gMP.profiles[p][0] = 0;
     gMP.inputs[p] = NextFreeInput(p, gMP.inputs[p > 0 ? p - 1 : 0]);
     input = AskControls(p, true);
     if (input < 0) {
         gMP.numPlayers--;
+        UpdateCharacters();
         return;
     }
     SetPlayerControls(p, input);
@@ -639,7 +673,7 @@ static void StartLocalGame(Boolean customMansion)
             ShowNote("Every player needs a profile: choose one for each player.");
             return;
         }
-        if (gMP.inputs[i] >= kSplitInputPad1 && gMP.inputs[i] - kSplitInputPad1 >= GetNumControllers()) {
+        if (gMP.inputs[i] >= kSplitInputPad1 && !ControllerSlotConnected(gMP.inputs[i] - kSplitInputPad1)) {
             char note[160];
             snprintf(note, sizeof(note), "%s isn't plugged in: plug it in, or give player %d other controls.",
                      InputName(gMP.inputs[i]), i + 1);
@@ -719,7 +753,7 @@ static void ContinueLocalSave(int index)
     int i;
 
     for (i = 0; i < gMP.numPlayers; i++)
-        if (gMP.inputs[i] >= kSplitInputPad1 && gMP.inputs[i] - kSplitInputPad1 >= GetNumControllers()) {
+        if (gMP.inputs[i] >= kSplitInputPad1 && !ControllerSlotConnected(gMP.inputs[i] - kSplitInputPad1)) {
             gMP.column = 1;
             ShowNote("A player's controller isn't plugged in: plug it in, or give them other controls.");
             return;
@@ -753,8 +787,6 @@ static void StartNetworkGame(int rowKind, const char *address)
     SetMMEventCallback(NULL);
     NetBrowseStop();
     OnlineDisconnect();
-    SetPlayerCharacter(0, gMP.characters[0]);
-    SetPlayerCharacter(1, gMP.characters[0]);
     if (online)
         result = MultiplayerConnectOnline(netMode, host, rowKind == kRowHostPublic, gJoin.code, gJoin.hostID);
     else
@@ -771,7 +803,7 @@ static void StartNetworkGame(int rowKind, const char *address)
         SWSetPostDrawCallBack(gSpriteWorldP, MultiplayerScreenPostDraw);
         SetMMEventCallback(MPEventCallback);
         NetBrowseStart();
-        if (gMP.view == kViewOnline || gMP.view == kViewFriends)
+        if (gMP.view == kViewOnline)
             OnlineBrowse(true);
         return;
     }
@@ -788,41 +820,48 @@ static void StartNetworkGame(int rowKind, const char *address)
         return;
     }
     {
-            // the host picks: one of the game's mansions, a custom one (the other computer needs
+            // the host picks: one of the game's mansions, a custom one (the other computers need
             // that one too), or (Co-op, Arcade Split Screen) a game these players saved together
-        static char labels[5][300];
-        const char *choices[5] = { "A mansion from the game", "A custom mansion" };
-        MultiSaveInfo saves[3];
-        int numSaves = netMode == kNetModeRelay    ? MultiSaveListForCurrentGroup(kMultiSaveCoop, saves, 3)
-                       : netMode == kNetModeArcade ? MultiSaveListForCurrentGroup(kMultiSaveArcade, saves, 3)
-                                                   : 0;
-        int i, choice;
-        char detail[200];
+        MansionChoice c;
+        unsigned char mansionName[256] = { 0 };
+        static const char *difficulties[] = { "\005 Easy", "\007 Normal", "\005 Hard" };
 
-        for (i = 0; i < numSaves; i++) {
-            MultiSaveDescribe(&saves[i], detail, sizeof(detail));
-            snprintf(labels[i], sizeof(labels[i]), "Continue \"%.60s\"  (%s)", saves[i].name, detail);
-            choices[2 + i] = labels[i];
+        if (!RunMansionChooser(netMode == kNetModeRelay ? kMultiSaveCoop : netMode == kNetModeArcade ? kMultiSaveArcade : -1,
+                               &c)) {
+            NetEndSession();                // (back: the others are told the game is off)
+            EnterMultiplayerScreenAgain();
+            return;
         }
-        choice = DoSimpleChoiceDialog("Choose a mansion", choices, 2 + numSaves, 0);
-        if (choice >= 2) {
-            NetSetContinueSave(saves[choice - 2].path);
+        if (c.kind == kChoseSave) {
+            NetSetContinueSave(c.save.path);
             if (netMode == kNetModeArcade) {
-                if (SplitContinueSave(saves[choice - 2].path) != 0)
+                if (SplitContinueSave(c.save.path) != 0)
                     NetEndSession();
             } else {
-                MultiplayerContinueSave(saves[choice - 2].path);
+                MultiplayerContinueSave(c.save.path);
             }
             return;
         }
-        if (choice == 1 && MMDoOpenMansionDialog() == 0) {
-            StartCustomMansion();
-            return;
+        DoGameFadeToBlackFullAnim(30, false);
+        if (c.kind == kChoseCustom) {
+            if (MMOpenCustomMansionNamed(c.custom) == 0) {
+                StartCustomMansion();
+                return;
+            }
+        } else {
+            gDifficultySetting = (short)c.difficulty;
+            SWConcatPascalStrings(mansionName, GetMansionNameFromIndex(c.standard));
+            SWConcatPascalStrings(mansionName, (ConstStringPtr)difficulties[c.difficulty]);
+            ExitTitleScreen();
+            if (MyOpenStandardMansion(mansionName, c.standard) == 0) {
+                StartGameNoEditor();
+                return;
+            }
         }
+        DoGameFadeToNormal(0);              // (it couldn't be opened)
+        NetEndSession();
+        EnterMultiplayerScreenAgain();
     }
-    DoGameFadeToBlackFullAnim(30, false);
-    ExitTitleScreen();
-    SetUpDifficultyScreen();
 }
 
 /// A text entry dialog over the screen.
@@ -855,41 +894,15 @@ static void ShowView(int view)
     gMP.view = view;
     gMP.row = 0;
     gMP.field = 0;
-    if (view == kViewOnline || view == kViewFriends)
+    if (view == kViewOnline)
         OnlineBrowse(true);
     else
         OnlineDisconnect();
 }
 
-/// A friend in the list: join their game, or let them go.
-static void FriendChosen(const OnlineFriend *f)
-{
-    OnlineFriendStatus st;
-    const char *choices[3];
-    char title[120];
-    int n = 0, joinChoice = -1, removeChoice, choice;
-
-    if (OnlineFriendStatusFor(f->id, &st) && st.code[0]) {
-        joinChoice = n;
-        choices[n++] = "Join their game";
-    }
-    removeChoice = n;
-    choices[n++] = "Remove from friends";
-    choices[n++] = "Cancel";
-    snprintf(title, sizeof(title), "%s  (%s)", f->name, f->id);
-    choice = AskChoice(title, choices, n);
-    if (choice == joinChoice && joinChoice >= 0) {
-        snprintf(gJoin.code, sizeof(gJoin.code), "%s", st.code);
-        gJoin.hostID[0] = 0;
-        StartNetworkGame(kRowFriend, NULL);
-    } else if (choice == removeChoice) {
-        OnlineRemoveFriend(f->id);
-    }
-}
-
 static void ActivateRow(Row *r)
 {
-    char text[64], norm[16];
+    char text[64];
 
     switch (r->kind) {
         case kRowGoOnline:
@@ -914,9 +927,16 @@ static void ActivateRow(Row *r)
                 StartNetworkGame(kRowJoinCode, NULL);
             }
             break;
-        case kRowGoFriends:
-            ShowView(kViewFriends);
+        case kRowGoFriends: {       // Players & Friends, where a friend's game can be joined
+            char code[32];
+            if (RunFriendsScreen(true, code, sizeof(code))) {
+                snprintf(gJoin.code, sizeof(gJoin.code), "%s", code);
+                gJoin.hostID[0] = 0;
+                StartNetworkGame(kRowFriend, NULL);
+            } else
+                OnlineBrowse(true);
             break;
+        }
         case kRowLobbyAddress: {
             char address[200];
             snprintf(address, sizeof(address), "%s", OnlineLobbyAddress());
@@ -927,32 +947,6 @@ static void ActivateRow(Row *r)
             }
             break;
         }
-        case kRowAddFriend:
-            text[0] = 0;
-            if (EnterText("Your friend's code (like ABCD-EFGH-JKLM):", text, 20)) {
-                if (!OnlineNormalizeID(text, norm))
-                    ShowNote("That isn't a friend code: it's 12 letters and digits.");
-                else if (strcmp(norm, OnlineMyID()) == 0)
-                    ShowNote("That's your own code.");
-                else if (OnlineAddFriend(norm, NULL)) {
-                    ShowNote("Friend added: their name shows once they're online.");
-                    OnlineBrowse(true);         // their status, now
-                }
-            }
-            break;
-        case kRowFriend:
-            FriendChosen(&gMP.friends[r->arg]);
-            break;
-        case kRowRecent:
-            if (OnlineAddFriend(gMP.recent[r->arg].id, gMP.recent[r->arg].name)) {
-                snprintf(text, sizeof(text), "%.40s is a friend now.", gMP.recent[r->arg].name);
-                ShowNote(text);
-                OnlineBrowse(true);
-            }
-            break;
-        case kRowBackToOnline:
-            ShowView(kViewOnline);
-            break;
         case kRowContinueSave:
             ContinueLocalSave(r->arg);
             break;
@@ -974,9 +968,10 @@ static void ActivateRow(Row *r)
         case kRowPlayer:
             if (gMP.field == 0)
                 ChooseProfile(r->arg);
-            else if (gMP.field == 1)
-                gMP.characters[r->arg] = (gMP.characters[r->arg] + 1) % kNumCharacters;
-            else {
+            else if (gMP.field == 1) {
+                if (CanChooseCharacter(r->arg))
+                    NextCharacter(r->arg);
+            } else if (gMP.field == 2) {
                 int input = AskControls(r->arg, false);
                 if (input >= 0)
                     SetPlayerControls(r->arg, input);
@@ -995,6 +990,7 @@ static void ActivateRow(Row *r)
         case kRowRemovePlayer:
             if (gMP.numPlayers > 2)
                 gMP.numPlayers--;
+            UpdateCharacters();
             break;
         case kRowChooseMansion:
             StartLocalGame(false);
@@ -1134,43 +1130,6 @@ static void BuildOnlineRows(void)
     AddRow(kRowBackToGames, 0, "Back to the games", NULL);
 }
 
-static void BuildFriendRows(void)
-{
-    char text[160], detail[160];
-    OnlineFriendStatus st;
-    int i, shown;
-
-    snprintf(text, sizeof(text), "Your friend code:  %s", OnlineMyID());
-    AddRow(kRowInfo, 0, text, "Give it to friends so they can add you");
-    AddRow(kRowAddFriend, 0, "Add a friend by their code...", NULL);
-    AddRow(kRowHeader, 0, "Friends", NULL);
-    gMP.numFriends = OnlineGetFriends(gMP.friends, kMaxOnlineFriends);
-    for (i = 0, shown = 0; i < gMP.numFriends && shown < 5; i++, shown++) {
-        OnlineFriend *f = &gMP.friends[i];
-        Boolean known = OnlineFriendStatusFor(f->id, &st);
-        if (known && st.name[0] && (strcmp(f->name, "Friend") == 0 || strcmp(f->name, st.name) != 0)) {
-            OnlineAddFriend(f->id, st.name);        // they're online: their name
-            snprintf(f->name, sizeof(f->name), "%s", st.name);
-        }
-        if (!OnlineIsReady())
-            snprintf(detail, sizeof(detail), "%s", f->id);
-        else if (known && st.online && st.code[0])
-            snprintf(detail, sizeof(detail), "Online, hosting a game: join it");
-        else
-            snprintf(detail, sizeof(detail), "%s", known && st.online ? "Online" : "Offline");
-        AddRow(kRowFriend, i, f->name, detail);
-    }
-    if (gMP.numFriends == 0)
-        AddRow(kRowSearching, 0, "No friends added yet", NULL);
-    gMP.numRecent = OnlineGetRecentPlayers(gMP.recent, 8);
-    if (gMP.numRecent > 0) {
-        AddRow(kRowHeader, 0, "Played with lately", NULL);
-        for (i = 0; i < gMP.numRecent && i < 2; i++)
-            AddRow(kRowRecent, i, gMP.recent[i].name, "Add as a friend");
-    }
-    AddRow(kRowBackToOnline, 0, "Back", NULL);
-}
-
 static void BuildRows(void)
 {
     static const char *modeNames[] = { "Co-op", "Ghost Race", "Arcade Split Screen" };
@@ -1203,8 +1162,6 @@ static void BuildRows(void)
         }
     } else if (gMP.view == kViewOnline) {
         BuildOnlineRows();
-    } else if (gMP.view == kViewFriends) {
-        BuildFriendRows();
     } else {
         AddRow(kRowHeader, 0, "Who plays", NULL);
         for (i = 0; i < gMP.numPlayers; i++)
@@ -1321,9 +1278,7 @@ static void HandleMenuInput(void)
     }
 
     if (presses & kPadBack) {
-        if (gMP.view == kViewFriends) {
-            ShowView(kViewOnline);
-        } else if (gMP.view == kViewLobby || gMP.view == kViewOnline) {
+        if (gMP.view == kViewLobby || gMP.view == kViewOnline) {
             ShowView(kViewGames);
         } else {
             LeaveToTitle();
@@ -1356,12 +1311,12 @@ static void HandleMenuInput(void)
             MoveRow(1);
         if (presses & kPadLeft) {
             if (r != NULL && r->kind == kRowPlayer && gMP.field > 0)
-                gMP.field--;
+                gMP.field = gMP.field == 2 && CanChooseCharacter(r->arg) ? 1 : 0;
             else
                 gMP.column = 0;
         }
         if ((presses & kPadRight) && r != NULL && r->kind == kRowPlayer && gMP.field < 2)
-            gMP.field++;
+            gMP.field = gMP.field == 0 && CanChooseCharacter(r->arg) ? 1 : 2;
         if ((presses & kPadAccept) && r != NULL) {
             MMPlaySound(0x0b, 8, 1);
             ActivateRow(r);
@@ -1380,6 +1335,113 @@ static float Ease(float t)
     return t <= 0 ? 0 : t >= 1 ? 1 : t * t * (3.0f - 2.0f * t);
 }
 
+// ---------------------------------------------------------------------------
+// Invitations: a friend hosting online asks this player in (to continue their team save, or
+// a new game). The title screen keeps an eye on the lobby for them.
+
+static struct {
+    Boolean     watching;           ///< the title screen connected to the lobby
+    char        id[16];             ///< as this player
+    Uint32      triedAt;
+    char        answered[8][32];    ///< game codes already asked about
+    int         numAnswered;
+    Boolean     havePending;        ///< accepted: join it once the Multiplayer screen is up
+    OnlineInvite pending;
+} gInviteWatch;
+
+static Boolean InviteAnswered(const OnlineInvite *inv)
+{
+    int i;
+
+    for (i = 0; i < gInviteWatch.numAnswered; i++)
+        if (strcmp(gInviteWatch.answered[i], inv->code) == 0)
+            return true;
+    snprintf(gInviteWatch.answered[gInviteWatch.numAnswered % 8], 32, "%s", inv->code);
+    gInviteWatch.numAnswered++;
+    return false;
+}
+
+/// The title screen, each frame: with friends or recent players, listen for invitations, and
+/// ask about each one.
+void TitleScreenWatchInvites(void)
+{
+    OnlineFriend one;
+    OnlineInvite invites[4];
+    const char *choices[2] = { "Join", "Not now" };
+    const char *myID;
+    char title[200];
+    int n, i;
+
+    if (!gCurrentPlayerNameExists || gMP.active || gCurrentGameMode != kTitleScreenMode)
+        return;
+    myID = OnlineMyID();
+    if (gInviteWatch.watching && strcmp(gInviteWatch.id, myID) != 0) {
+        OnlineDisconnect();                 // another player chosen: listen as them
+        gInviteWatch.watching = false;
+        gInviteWatch.triedAt = 0;
+    }
+    if (!gInviteWatch.watching || (!OnlineIsConnecting() && !OnlineIsReady())) {
+            // (again now and then, if the lobby couldn't be reached)
+        if (gInviteWatch.triedAt != 0 && SDL_GetTicks() - gInviteWatch.triedAt < (gInviteWatch.watching ? 60000u : 5000u))
+            return;
+        gInviteWatch.triedAt = SDL_GetTicks();
+        if (OnlineGetFriends(&one, 1) + OnlineGetRecentPlayers(&one, 1) == 0)
+            return;                         // nobody to be invited by
+        snprintf(gInviteWatch.id, sizeof(gInviteWatch.id), "%s", myID);
+        OnlineDisconnect();
+        OnlineBrowse(true);
+        gInviteWatch.watching = true;
+        return;
+    }
+    OnlinePoll();
+    n = OnlineGetInvites(invites, 4);
+    for (i = 0; i < n; i++) {
+        if (InviteAnswered(&invites[i]))
+            continue;
+        if (invites[i].save[0])
+            snprintf(title, sizeof(title), "%s invited you to continue \"%s\" together, in %s. Join?",
+                     invites[i].hostName, invites[i].save, kNetModeNames[invites[i].mode >= 0 && invites[i].mode <= kNetModeArcade ? invites[i].mode : 0]);
+        else
+            snprintf(title, sizeof(title), "%s invited you to play %s together. Join?", invites[i].hostName,
+                     kNetModeNames[invites[i].mode >= 0 && invites[i].mode <= kNetModeArcade ? invites[i].mode : 0]);
+        if (DoSimpleChoiceDialog(title, choices, 2, 0) == 0) {
+            gInviteWatch.pending = invites[i];
+            gInviteWatch.havePending = true;
+            TitleScreenStopWatchingInvites();
+            EnterMultiplayerScreen();
+        }
+        return;
+    }
+}
+
+/// Leaving the title screen (or answering an invitation): the lobby connection goes.
+void TitleScreenStopWatchingInvites(void)
+{
+    if (!gInviteWatch.watching)
+        return;
+    gInviteWatch.watching = false;
+    gInviteWatch.triedAt = 0;
+    OnlineDisconnect();
+}
+
+/// The Multiplayer screen is up after an invitation was accepted: join that game.
+static void JoinAcceptedInvite(void)
+{
+    if (!gInviteWatch.havePending)
+        return;
+    gInviteWatch.havePending = false;
+    gMP.mode = ModeForNetMode(gInviteWatch.pending.mode);
+    snprintf(gJoin.code, sizeof(gJoin.code), "%s", gInviteWatch.pending.code);
+    snprintf(gJoin.hostID, sizeof(gJoin.hostID), "%s", gInviteWatch.pending.code[0] ? "" : gInviteWatch.pending.hostID);
+    StartNetworkGame(kRowOnlineGame, NULL);
+}
+
+/// Options > "Players & Friends...": the friends screen (MMFriendsScreen.c).
+void DoPlayersDialog(void)
+{
+    DoFriendsScreen();
+}
+
 void HandleMultiplayerScreenCallback(void)
 {
     float t;
@@ -1392,7 +1454,7 @@ void HandleMultiplayerScreenCallback(void)
     TitleScreenLightning();
     if (SDL_GetTicks() >= gMP.nextBird && gMP.phase != kPhaseSinking) {
         SpawnBird();
-        gMP.nextBird = SDL_GetTicks() + (Uint32)GetRandom(1800, 5200);
+        gMP.nextBird = SDL_GetTicks() + (Uint32)GetCosmeticRandom(1800, 5200);
     }
 
     switch (gMP.phase) {
@@ -1409,7 +1471,11 @@ void HandleMultiplayerScreenCallback(void)
             TakeControllerMenuPresses();
             break;
         case kPhaseMenu:
-            if (gMP.view == kViewOnline || gMP.view == kViewFriends)
+            if (gInviteWatch.havePending) {
+                JoinAcceptedInvite();
+                break;
+            }
+            if (gMP.view == kViewOnline)
                 OnlinePoll();
             BuildRows();
             HandleMenuInput();
@@ -1660,13 +1726,13 @@ static void DrawPlayerRow(const Row *r, Boolean focused, float alpha)
     fields[0] = gMP.profiles[p][0] ? gMP.profiles[p] : "Choose...";
     fields[1] = GetCharacterNameByIndex(c);
     fields[2] = InputName(gMP.inputs[p]);
-    if (gMP.inputs[p] >= kSplitInputPad1 && gMP.inputs[p] - kSplitInputPad1 >= GetNumControllers()) {
+    if (gMP.inputs[p] >= kSplitInputPad1 && !ControllerSlotConnected(gMP.inputs[p] - kSplitInputPad1)) {
         static char missing[4][48];
         snprintf(missing[p], sizeof(missing[p]), "Pad %d unplugged", gMP.inputs[p] - kSplitInputPad1 + 1);
         fields[2] = missing[p];
     }
     for (f = 0; f < numFields; f++) {
-        Boolean on = focused && gMP.field == f;
+        Boolean on = focused && gMP.field == f && (f != 1 || CanChooseCharacter(p));
         float x1 = f + 1 < numFields ? fx[f + 1] - 10 : kWindowRight - 36;
         if (on)
             Fill(fx[f] - 8, r->top + 10, x1, r->bottom - 8, 1, 0.85f, 0.4f, 0.16f * alpha);
@@ -1674,7 +1740,10 @@ static void DrawPlayerRow(const Row *r, Boolean focused, float alpha)
              on ? 1.0f : (f == 1 ? rgb[1] : 0.9f), on ? 0.6f : (f == 1 ? rgb[2] : 0.82f),
              alpha * (gMP.profiles[p][0] || f > 0 ? 1.0f : 0.6f));
     }
-    if (focused && gMP.field > 0)
+    if (CanChooseCharacter(p) && !(focused && gMP.field == 2))
+        Text(gMP.font, 12, focused && gMP.field == 1 ? "Change character" : "or Henry", fx[1], r->top + 14, 0,
+             0.8f, 0.8f, 0.7f, alpha * (focused && gMP.field == 1 ? 0.8f : 0.5f));
+    if (focused && gMP.field == 2)
 #ifdef MM_PS3
         Text(gMP.font, 12, "Cross: change", kWindowRight - 36, r->top + 12, 2, 0.8f, 0.8f, 0.7f, alpha * 0.7f);
 #else
@@ -1691,7 +1760,7 @@ static void DrawWindow(float alpha)
     Frame(kWindowLeft + 10, kWindowTop + 10, kWindowRight - 10, kWindowBottom - 10, 2, 0.84f, 0.67f, 0.34f,
           alpha * 0.5f);
     Text(gMP.titleFont, 44, gMP.view == kViewGames ? "Games" : gMP.view == kViewOnline ? "Online" :
-         gMP.view == kViewFriends ? "Friends" : kModes[gMP.mode].title, (kWindowLeft + kWindowRight) / 2,
+         kModes[gMP.mode].title, (kWindowLeft + kWindowRight) / 2,
          kWindowTop + 62, 1, 1.0f, 0.85f, 0.32f, alpha);
     Fill(kWindowLeft + 40, kWindowTop + 80, kWindowRight - 40, kWindowTop + 82, 0.84f, 0.67f, 0.34f, alpha * 0.6f);
 

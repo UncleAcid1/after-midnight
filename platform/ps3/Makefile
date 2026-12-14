@@ -38,9 +38,10 @@ SHADERS     := ps3gl_vp.vpo ps3gl_color_fp.fpo ps3gl_texture_fp.fpo ps3gl_repeat
 OBJECTS     := $(OBJ)/GameDataBegin.o $(patsubst $(ROOT)/src/%.c,$(OBJ)/%.o,$(GAMESOURCES)) $(OBJ)/GameDataEnd.o \
                $(patsubst $(ROOT)/src/%.c,$(OBJ)/%.o,$(PS3SOURCES)) $(patsubst %,$(OBJ)/shaders/%.o,$(SHADERS))
 
-# -ffp-contract=off: no fused multiply-adds (PowerPC has them, a PC's game doesn't use them),
-# so a PS3 and a PC in the same relay co-op game compute the same numbers
-CFLAGS      := -O2 -g -std=gnu99 -mcpu=cell $(MACHDEP) -fsigned-char -ffp-contract=off -DMM_PS3=1 \
+# -ffp-contract=off -fno-fast-math: no fused multiply-adds (PowerPC has them, a PC's game doesn't
+# use them) and no fast-math shortcuts, so a PS3 and a PC in the same relay co-op game compute the
+# same numbers (CMakeLists.txt uses the same flags)
+CFLAGS      := -O2 -g -std=gnu99 -mcpu=cell $(MACHDEP) -fsigned-char -ffp-contract=off -fno-fast-math -DMM_PS3=1 \
                -Wall -Wno-unused-function -Wno-multichar -Wno-missing-braces -Wno-unused-variable \
                -Wno-pointer-sign -Wno-format-truncation \
                -I$(ROOT)/src/ps3 -I$(ROOT)/src/swx -I$(ROOT)/src/game -I$(OBJ)/shaders \

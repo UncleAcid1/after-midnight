@@ -22,7 +22,7 @@
 typedef struct ChatLine {
     char    name[64];
     char    text[kChatMaxLength + 1];
-    int     player;         ///< who said it (their colour)
+    int     player;         ///< who said it (their colour); -1 a notice from the game
     Uint32  when;
 } ChatLine;
 
@@ -92,7 +92,10 @@ static void AddLine(const char *name, const char *text, int player)
     snprintf(line->text, sizeof(line->text), "%s", text);
     line->player = player;
     line->when = SDL_GetTicks();
-    LogLine("%s: %s", name, text);
+    if (player < 0)
+        LogLine("* %s", text);
+    else
+        LogLine("%s: %s", name, text);
 }
 
 /// A line from the other computer.
@@ -109,6 +112,12 @@ void ChatReceived(const char *name, const char *text, int player)
         return;
     AddLine(name, clean, player);
     MMPlaySound(0x0b, 8, 1);
+}
+
+/// A notice from the game itself among the chat lines (someone left the game...), in gold.
+void ChatNotice(const char *text)
+{
+    AddLine("", text, -1);
 }
 
 // ---------------------------------------------------------------------------
@@ -267,6 +276,11 @@ void ChatDraw(float x, float bottom, float width, float size, float pixelsPerUni
         a = LineAlpha(line, now);
         if (a <= 0)
             continue;
+        if (line->player < 0) {
+            Shadowed(line->text, x, y, unit, 1.0f, 0.82f, 0.36f, a);
+            y -= size * 1.25f;
+            continue;
+        }
         rgb = GetCharacterColor(GetPlayerCharacter(line->player));
         snprintf(text, sizeof(text), "%s:", line->name);
         Shadowed(text, x, y, unit, rgb[0], rgb[1], rgb[2], a);

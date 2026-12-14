@@ -83,8 +83,12 @@ void CheckCheatCodes(void)
     for (code = 0; code < kNumCheatCodes; code++) {
         for (start = 0; start < gNextFreeCheatCodeElement; start++) {
             if (CompareCStrings(gCheatCodeArray[code], gCheatCodeCache + start)) {
-                DoCheatCode(code);
-                WriteEventToMovieFile((char)(code + kMovieFirstCheat), true);
+                    // (a shared game: only the player with the turn, and every computer applies it
+                    // as the next frame starts, NetFrameBegin, so they stay alike)
+                if (!NetGameActive())
+                    DoCheatCode(code);
+                if (!NetGameActive() || !NetIsFollower())
+                    WriteEventToMovieFile((char)(code + kMovieFirstCheat), true);
                 ClearCheatCodeCache();
             }
         }
@@ -97,6 +101,7 @@ void DoCheatCode(short code)
     char message[64];
     SpritePtr spriteP;
 
+    LeaderboardNoteCheat();         // (any cheat: this game's record stays off the online leaderboard)
     switch (code) {
         case 0: case 1: case 2: case 3: case 4:
             if (AddItemToStats(code)) {
@@ -338,6 +343,7 @@ int PlayMovieFile(const char *path)
     printf("Random number seed loaded from movie file: %d \n", (int)seed);
     SelectStream(0);
     PutSeed(seed);
+    SWSeedRandom((Uint32)seed);
     return err;
 }
 
@@ -453,8 +459,8 @@ void ApplyMovieEvent(unsigned char event, Boolean isDown)
 
 void GetKeyEventsFromMovie(void)
 {
-    unsigned char event;
-    Boolean isDown, gotEvent;
+    unsigned char event = 0;
+    Boolean isDown = false, gotEvent;
 
     do {
         gotEvent = GetEventFromMovieFile(&event, &isDown);
@@ -520,6 +526,7 @@ void OpenMovieFileForOutput(Boolean isNewGame, Boolean isSaveFile, float heroHor
     printf("Random number seed selected at start of movie: %d \n", (int)seed);
     SelectStream(0);
     PutSeed(seed);
+    SWSeedRandom((Uint32)seed);
 
     folder = GetMoviesFilePath(NULL);
     strcpy(mansionName, gMansionFilename);
@@ -998,7 +1005,11 @@ Boolean DoesProfileAlreadyExist(const char *playerName)
     if (dir == NULL)
         return false;
     while ((entry = readdir(dir)) != NULL) {
+#ifdef DT_REG
         if (entry->d_type == DT_REG && strcmp(entry->d_name, playerName) == 0) {
+#else
+        if (strcmp(entry->d_name, playerName) == 0 && MMIsFileInFolder(GetPlayerProfilePath(NULL), entry->d_name)) {
+#endif
             exists = true;
             break;
         }
@@ -1423,8 +1434,12 @@ short MMDoCustomDialog(SpriteWorldPtr spriteWorldP, const char *text, short dial
 enum {
     kOptionsOK = 0, kOptionsCancel = 1, kOptionsMusic = 5, kOptionsSofterMusic = 6, kOptionsSound = 7,
     kOptionsFullscreen = 8, kOptionsStretch = 9, kOptionsGamepad = 0x17, kOptionsControllers = 0x18,
+    kOptionsPlayers = 0x19,
     kOptionsTabOptions = 0xdf, kOptionsTabControls = 0xe0, kOptionsTabFun = 0xe3, kOptionsTabExtras = 0xe4
 };
+
+static SpritePtr gSofterMusicCheckboxP = NULL;     ///< (for hearing it at once)
+Boolean IsCheckboxChecked(SpritePtr spriteP);
 
 /// Panes: 1 Controls, 2 Options, 3 Fun, 4 Extras (the last two added by this version).
 static SpriteLayerPtr OptionsPaneLayer(short pane)
@@ -1466,13 +1481,14 @@ void MMDoOptionsDialog(void)
     SWPoint mouse;
     float saveZoomH, saveZoomV, saveOffsetH, saveOffsetV, scaleH, scaleV;
     Boolean fadeLayerWasVisible, mouseDown, done, musicWasOn, wasFullscreenWindow, wasStretched;
-    Boolean openControllers = false;
+    Boolean openControllers = false, openPlayers = false;
     short button = -1;
     SWError err;
 
     if (!gMainSpritesAreLoaded)
         return;
 
+    NetSetStatus(kStatusInOptions);         // (several computers: the others are told)
     fadeLayerWasVisible = gFadeToBlackSpriteLayerP->layerIsVisible;
     SWSetSpriteLayerVisible(gFadeToBlackSpriteLayerP, false);
     saveZoomH = gSpriteWorldP->zoomH;
@@ -1526,6 +1542,8 @@ void MMDoOptionsDialog(void)
             SWProcessSpriteWorld(gSpriteWorldP);
             SWAnimateSpriteWorld(gSpriteWorldP);
             ProcessSDLEvents();
+            if (NetGameActive())
+                NetPump();          // (the others' frames wait in the queue; this game catches up after)
             mouseDown = MMGetMouse(&mouse);
             SWConvertCoordinates(gSpriteWorldP, &mouse);
             if (!gSpriteWorldP->frameHasOccurred)
@@ -1551,10 +1569,19 @@ void MMDoOptionsDialog(void)
             if (PS3ExtrasTVSizeOption() >= 0 && button == GetExtrasOptionButtonIndex(kExtrasTabExtras, PS3ExtrasTVSizeOption()))
                 PS3ExtrasTVSizeNext(OptionsPaneLayer(4), button);
 #endif
-            if (button == kOptionsSofterMusic)
+            if (button == kOptionsSofterMusic && gSofterMusicCheckboxP != NULL) {
+                    // heard at once (the setting itself is kept only on OK; Cancel puts it back)
+                Boolean saved = gSofterMusic;
+                gSofterMusic = IsCheckboxChecked(gSofterMusicCheckboxP);
                 SetMusicVolume(GetMusicVolume());
+                gSofterMusic = saved;
+            }
             if (button == kOptionsGamepad && !IsGamepadInitialized())
                 InitGamePad();
+            if (button == kOptionsPlayers) {      // the same way
+                openPlayers = true;
+                button = kOptionsOK;
+            }
             if (button == kOptionsControllers) {
                     // keeps what's set here, then the Controllers menu, then back here
                 openControllers = true;
@@ -1617,8 +1644,13 @@ void MMDoOptionsDialog(void)
 #endif
     }
     SetMMEventCallback(NULL);
+    NetSetStatus(gGameIsPaused ? kStatusPaused : kStatusPlaying);
     if (openControllers && !gQuitGame) {
         DoControllersDialog();
+        MMDoOptionsDialog();
+    }
+    if (openPlayers && !gQuitGame) {
+        DoPlayersDialog();
         MMDoOptionsDialog();
     }
 }
@@ -1697,7 +1729,8 @@ void AddOptionsItemsToOptionsDialog(SpriteLayerPtr layerP, SWRect *dialogRectP)
 
     h = (short)(scale * 450.0f + h);
     v = (short)(scale * 180.0f + dialogRectP->top);
-    AddCheckboxToOptionsDialog("Softer music", kOptionsSofterMusic, &gSofterMusic, layerP, checkboxScale, h, v);
+    gSofterMusicCheckboxP =
+        AddCheckboxToOptionsDialog("Softer music", kOptionsSofterMusic, &gSofterMusic, layerP, checkboxScale, h, v);
     v = (short)(scale * 60.0f + v);
     AddCheckboxToOptionsDialog("Limit Fullscreen Resolution", 10, &gLimitFullscreenResolution, layerP,
                                checkboxScale, h, v);
@@ -1705,6 +1738,9 @@ void AddOptionsItemsToOptionsDialog(SpriteLayerPtr layerP, SWRect *dialogRectP)
     AddCheckboxToOptionsDialog("Create replays of each game", 11, &gRecordMovies, layerP, checkboxScale, h, v);
     AddCheckboxToOptionsDialog("Family friendly (no blood)", 12, &gFamilyFriendly, layerP, checkboxScale, h,
                                (short)(scale * 60.0f + v));
+        // this version: the players met online, and friends
+    AddKeyBoxButtonToLayer(layerP, "Players & Friends...", kOptionsPlayers, (short)(h - scale * 10.0f),
+                           (short)(v + scale * 108.0f), (short)(scale * 440.0f), (short)(scale * 50.0f));
 }
 
 SpritePtr AddCheckboxToOptionsDialog(const char *text, short buttonIndex, Boolean *dataP, SpriteLayerPtr layerP,

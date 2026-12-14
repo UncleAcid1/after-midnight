@@ -25,7 +25,7 @@ typedef struct MMDialog {
     struct MMDialog *parentP;
     // saved world state (outermost dialog only)
     float       saveZoomH, saveZoomV, saveOffsetH, saveOffsetV;
-    Boolean     fadeLayerWasVisible, wasPaused;
+    Boolean     fadeLayerWasVisible, textLayerWasVisible, wasPaused;
     TileChangeProcPtr saveTileChangeProc;
 } MMDialog;
 
@@ -123,6 +123,9 @@ static Boolean BeginDialog(MMDialog *d, float panelScale)
     else {
         d->fadeLayerWasVisible = gFadeToBlackSpriteLayerP->layerIsVisible;
         SWSetSpriteLayerVisible(gFadeToBlackSpriteLayerP, false);
+            // the results text (Mansion Complete...) is drawn above dialogs: out of the way
+        d->textLayerWasVisible = gTextSpriteLayerP->layerIsVisible;
+        SWSetSpriteLayerVisible(gTextSpriteLayerP, false);
         d->saveZoomH = gSpriteWorldP->zoomH;
         d->saveZoomV = gSpriteWorldP->zoomV;
         SWSetSpriteWorldZoom(gSpriteWorldP, 1.0f, 1.0f);
@@ -179,6 +182,7 @@ static void EndDialog(MMDialog *d)
     gSpriteWorldP->zoomH = d->saveZoomH;
     gSpriteWorldP->zoomV = d->saveZoomV;
     SWSetSpriteLayerVisible(gFadeToBlackSpriteLayerP, d->fadeLayerWasVisible);
+    SWSetSpriteLayerVisible(gTextSpriteLayerP, d->textLayerWasVisible);
     SWSetTileChangeProc(gSpriteWorldP, d->saveTileChangeProc);
     SWUpdateSpriteWorld(gSpriteWorldP, true);
     UnpauseAllSpriteLayers(gSpriteWorldP);
@@ -273,6 +277,8 @@ static short DialogFrame(MMDialog *d, SWPoint *mouseP, Boolean *mouseDownP)
     SWProcessSpriteWorld(gSpriteWorldP);
     SWAnimateSpriteWorld(gSpriteWorldP);
     ProcessSDLEvents();
+    if (NetGameActive())
+        NetPump();          // (a dialog during a game on several computers: the others go on)
     *mouseDownP = MMGetMouse(mouseP);
     SWConvertCoordinates(gSpriteWorldP, mouseP);
     if (!gSpriteWorldP->frameHasOccurred)
@@ -860,6 +866,16 @@ Boolean RunWaitDialog(const char *title, const char *message, Boolean (*poll)(vo
 /// A message that can change while it's shown (message() is asked again every frame), with
 /// Cancel, and Okay while canStart() says so (canStart NULL: no Okay). poll() returns 1 when
 /// done (the dialog returns true), -1 to give up (false), 0 to keep waiting. Okay returns true.
+/// From a RunLiveWaitDialog poll: the digit typed this frame (1-9), or 0.
+int LiveWaitTypedDigit(void)
+{
+    const char *c;
+    for (c = gTypedText; *c; c++)
+        if (*c >= '1' && *c <= '9')
+            return *c - '0';
+    return 0;
+}
+
 Boolean RunLiveWaitDialog(const char *title, void (*message)(char *, size_t, void *), int (*poll)(void *),
                           Boolean (*canStart)(void *), void *context)
 {
@@ -1093,7 +1109,7 @@ void DoControllersDialog(void)
             gKeyEscape = gKeyReturn = false;
             button = -1;
         }
-        if (button >= kCtlPadRow && button < kCtlPadRow + 4 && button - kCtlPadRow < GetNumControllers()) {
+        if (button >= kCtlPadRow && button < kCtlPadRow + 4 && ControllerSlotConnected(button - kCtlPadRow)) {
             ControllerSetMenuPad(button - kCtlPadRow + 1);
             ControllerIdentify(button - kCtlPadRow);
         } else if (button == kCtlAnyRow) {
@@ -1123,7 +1139,7 @@ void DoControllersDialog(void)
 
             // the lines
         for (i = 0; i < 4; i++) {
-            Boolean connected = i < GetNumControllers();
+            Boolean connected = ControllerSlotConnected(i);
             if (connected)
                 snprintf(text, sizeof(text), "%d  %.40s%s", i + 1, ControllerPadName(i),
                          ControllerMenuPad() == i + 1 ? "   - menus" : "");
@@ -1398,21 +1414,51 @@ static int OpenCustomMansionItem(const ListItem *item)
     return MMOpenCustomMansionUsingPathAndName(path, item->name);
 }
 
-/// Lets the player pick a custom mansion (bundled or their own) and opens it. Returns 0 if opened.
-int MMDoOpenMansionDialog(void)
+/// Every custom mansion's name (as the Custom Mansions list has them, without ".zip"), sorted.
+int MMListCustomMansions(char (*names)[256], int max)
 {
-    ListItem *items;
-    int count, selected = 0, err = -1;
+    ListItem *items = AllocListItems();
+    int count, i;
 
-    items = AllocListItems();
+    if (items == NULL)
+        return 0;
+    count = GatherCustomMansions(items);
+    for (i = 0; i < count && i < max; i++)
+        MansionNameOfItem(&items[i], names[i], sizeof(names[i]));
+    free(items);
+    return i;
+}
+
+/// Opens the custom mansion of that name (MMListCustomMansions). Returns 0 if it was opened.
+int MMOpenCustomMansionNamed(const char *name)
+{
+    ListItem *items = AllocListItems();
+    char other[256];
+    int count, i, err = -1;
+
     if (items == NULL)
         return -1;
     count = GatherCustomMansions(items);
-    if (RunListDialog("Custom Mansions", items, count, &selected, false,
-                      "(No custom mansions yet. Put them in the Custom Mansions folder.)") == kListChosen)
-        err = OpenCustomMansionItem(&items[selected]);
+    for (i = 0; i < count; i++) {
+        MansionNameOfItem(&items[i], other, sizeof(other));
+        if (strcmp(other, name) == 0) {
+            err = OpenCustomMansionItem(&items[i]);
+            break;
+        }
+    }
     free(items);
     return err;
+}
+
+/// Lets the player pick a custom mansion (bundled or their own) and opens it: cards with a
+/// picture of each one's first room (MMMansionChooser.c). Returns 0 if opened.
+int MMDoOpenMansionDialog(void)
+{
+    MansionChoice choice;
+
+    if (!RunMansionChooser(kMansionChooserCustomOnly, &choice) || choice.kind != kChoseCustom)
+        return -1;
+    return MMOpenCustomMansionNamed(choice.custom);
 }
 
 /// "Random Mansion": dice roll, names flicker past and slow down, and the one it lands on
@@ -1454,7 +1500,7 @@ int MMDoRandomMansionDialog(void)
     AddDialogButtons(&d, true);
     MMPlayExtraSound(kExtraSoundDice);
     start = SDL_GetTicks();
-    pick = (int)GetRandom(0, (long)count - 1);
+    pick = (int)GetCosmeticRandom(0, (long)count - 1);
 
     while (!done && !gQuitGame) {
         button = DialogFrame(&d, &mouse, &mouseDown);
@@ -1463,7 +1509,7 @@ int MMDoRandomMansionDialog(void)
             Uint32 elapsed = SDL_GetTicks() - start;
             interval = 40 + elapsed * elapsed / 9000;
             if (SDL_GetTicks() >= nextFlip) {
-                shown = count > 1 ? (shown + 1 + (int)GetRandom(0, (long)count - 2)) % count : 0;
+                shown = count > 1 ? (shown + 1 + (int)GetCosmeticRandom(0, (long)count - 2)) % count : 0;
                 if (elapsed > 1500) {
                     shown = pick;
                     rolling = false;
@@ -1483,7 +1529,7 @@ int MMDoRandomMansionDialog(void)
         if (gTypedText[0] == 'r' || gTypedText[0] == 'R' || (gControllerMenuAlt && !rolling)) {
             rolling = true;
             start = SDL_GetTicks();
-            pick = (int)GetRandom(0, (long)count - 1);
+            pick = (int)GetCosmeticRandom(0, (long)count - 1);
             SetDialogTextCentered(&d, hintP, "");
             MMPlayExtraSound(kExtraSoundDice);
         }

@@ -33,6 +33,7 @@ for the details.
 Build with CMake, run under Xvfb (`MM_RESOURCES_DIR=".../original/Midnight Mansion HD.app/Contents/Resources"`),
 drive with xdotool, screenshot with ImageMagick `import`. Testing aids: `MM_DEBUG_AUTOSTART=<n>`,
 `MM_DEBUG_SPLIT=coop:4` / `race:2`, `MM_DEBUG_CHEATS=1` (F6 loses a life), `MM_DEBUG_START_ROOM`,
+`MM_DEBUG_FRIENDS=1` (opens Players & Friends), `MM_DEBUG_CHARACTER_2=4` (Henry),
 `MM_LOBBY=127.0.0.1:<port>` with a local `server/mmhd_lobby.py`. In RPCS3, drive the pad one
 step at a time with a screenshot after each: keys sent during a fade are lost. Separate `HOME`s give separate
 profiles for several instances.

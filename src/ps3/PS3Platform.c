@@ -532,7 +532,12 @@ void PS3_GL_SwapWindow(SDL_Window *window)
             since = now;
             sinceFrames = frames;
         } else if (now - since >= 10000) {
+            float game, swap, stalls, stallsPerFrame, draws;
             printf("Frame rate: %.1f per second\n", (frames - sinceFrames) * 1000.0 / (now - since));
+            if (PS3GLTakeTimes(&game, &swap, &stalls, &stallsPerFrame, &draws) > 0)
+                printf("  a frame: the game %.1f ms (of which waiting for the RSX mid-frame %.1f ms, %.1f "
+                       "times), then the swap %.1f ms (the RSX finishing, the TV's next picture); %.0f draws\n",
+                       game, stalls, stallsPerFrame, swap, draws);
             since = now;
             sinceFrames = frames;
         }

@@ -12,6 +12,8 @@
  *
  * Files, next to the preferences:
  *   Player IDs.txt         each profile's ID ("ABCD-EFGH-JKLM<tab>Ann")
+ *   Machine ID.txt         this computer's ID, the same for every profile (random, made once;
+ *                          the lobby's owner sees it, other players never do)
  *   Online.txt             the lobby server's address
  *   Friends/<ID>.txt       a profile's friends and recent players
  */
@@ -19,6 +21,7 @@
 #include <errno.h>
 #include <time.h>
 #include "MMGame.h"
+#include <dirent.h>
 #include "MMProtos.h"
 
 #if !defined(_WIN32) && !defined(MM_PS3)
@@ -32,6 +35,9 @@
 #define MM_HAVE_SOCKETS 1
 #elif defined(MM_PS3)
 #include "PS3Net.h"                          // the PS3's sockets, with what PSL1GHT lacks
+#define MM_HAVE_SOCKETS 1
+#elif defined(_WIN32)
+#include "WinNet.h"                          // Winsock, looking like BSD sockets
 #define MM_HAVE_SOCKETS 1
 #endif
 
@@ -300,6 +306,180 @@ const char *OnlineProfileID(const char *profile)
     return result;
 }
 
+// ---------------------------------------------------------------------------
+// This computer's ID: random, made once, never from hardware serial numbers. Every profile
+// sends the same one in its hello; the lobby uses it to know the computer again.
+
+static char gMachineID[16];
+static char gMachineForget[16];         ///< the ID it had before, for the lobby to erase ("" none)
+
+static Boolean IsMachineID(const char *s)
+{
+    int i;
+
+    if (strlen(s) != 14)
+        return false;
+    for (i = 0; i < 14; i++) {
+        if (i == 4 || i == 9) {
+            if (s[i] != '-')
+                return false;
+        } else if (!((s[i] >= '0' && s[i] <= '9') || (s[i] >= 'A' && s[i] <= 'Z')))
+            return false;
+    }
+    return true;
+}
+
+static void MakeNewMachineID(char *out)
+{
+    static const char alphabet[] = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+    Uint8 bytes[64];
+    FILE *random = fopen("/dev/urandom", "rb");
+    Uint64 mix = SDL_GetPerformanceCounter() ^ ((Uint64)time(NULL) << 20) ^ (Uint64)(uintptr_t)out;
+    int i, j, got;
+
+    if (random == NULL || fread(bytes, 1, sizeof(bytes), random) != sizeof(bytes)) {
+        for (i = 0; i < (int)sizeof(bytes); i++) {
+            mix = mix * 6364136223846793005ULL + 1442695040888963407ULL;
+            mix ^= SDL_GetPerformanceCounter();
+            bytes[i] = (Uint8)(mix >> 33);
+        }
+    }
+    if (random != NULL)
+        fclose(random);
+    for (i = 0, j = 0, got = 0; got < 12; i++) {
+        Uint8 b;
+        if (i < (int)sizeof(bytes))
+            b = bytes[i];
+        else {
+            mix = mix * 6364136223846793005ULL + 1442695040888963407ULL;
+            b = (Uint8)(mix >> 33);
+        }
+        if (b >= 252)               // (252 = 7 * 36: no letter comes up more often than another)
+            continue;
+        out[j++] = alphabet[b % 36];
+        if (++got == 4 || got == 8)
+            out[j++] = '-';
+    }
+    out[j] = 0;
+}
+
+static void SaveMachineID(void)
+{
+    FILE *file = fopen(GetAppSupportPath("Machine ID.txt"), "w");
+
+    if (file == NULL)
+        return;
+    fputs("# Midnight Mansion HD: this computer's ID for the online lobby (random, made once)\n", file);
+    fprintf(file, "%s\n", gMachineID);
+    if (gMachineForget[0])          // (until the lobby has heard it)
+        fprintf(file, "forget\t%s\n", gMachineForget);
+    fclose(file);
+}
+
+/// This computer's ID ("7K2Q-X90B-MM4Z"), made the first time it's asked for.
+const char *OnlineMachineID(void)
+{
+    char line[128];
+    FILE *file;
+    size_t len;
+
+    if (gMachineID[0])
+        return gMachineID;
+    file = fopen(GetAppSupportPath("Machine ID.txt"), "r");
+    if (file != NULL) {
+        while (fgets(line, sizeof(line), file) != NULL) {
+            len = strlen(line);
+            while (len > 0 && (line[len - 1] == '\n' || line[len - 1] == '\r' || line[len - 1] == ' '))
+                line[--len] = 0;
+            if (gMachineID[0] == 0 && IsMachineID(line))
+                snprintf(gMachineID, sizeof(gMachineID), "%s", line);
+            else if (strncmp(line, "forget\t", 7) == 0 && IsMachineID(line + 7))
+                snprintf(gMachineForget, sizeof(gMachineForget), "%s", line + 7);
+        }
+        fclose(file);
+    }
+    if (gMachineID[0] == 0) {
+        MakeNewMachineID(gMachineID);
+        SaveMachineID();
+    }
+    return gMachineID;
+}
+
+/// Gives this computer a new ID: the lobby then sees it as a computer it has never met, and
+/// erases the account it kept for the old one (the next hello says which).
+const char *OnlineNewMachineID(void)
+{
+    char old[16];
+
+    snprintf(old, sizeof(old), "%s", OnlineMachineID());
+    do
+        MakeNewMachineID(gMachineID);
+    while (strcmp(gMachineID, old) == 0);
+    if (gMachineForget[0] == 0)     // (a switch the lobby hasn't heard yet: it erases the first)
+        snprintf(gMachineForget, sizeof(gMachineForget), "%s", old);
+    SaveMachineID();
+    return gMachineID;
+}
+
+/// Makes this computer use another one's ID (typed like "7K2Q-X90B-MM4Z"; spaces and dashes
+/// are optional), so both share the lobby's account: for someone who moved computers. False
+/// if it isn't an ID.
+Boolean OnlineUseMachineID(const char *typed)
+{
+    char id[16], old[16];
+    int i, n = 0;
+
+    for (i = 0; typed[i] && n < 12; i++) {
+        char ch = typed[i];
+        if (ch == ' ' || ch == '-')
+            continue;
+        if (ch >= 'a' && ch <= 'z')
+            ch = (char)(ch - 'a' + 'A');
+        if (!((ch >= '0' && ch <= '9') || (ch >= 'A' && ch <= 'Z')))
+            return false;
+        id[n + n / 4] = ch;
+        if (++n % 4 == 0 && n < 12)
+            id[n + n / 4 - 1] = '-';
+    }
+    for (; typed[i] == ' ' || typed[i] == '-'; i++)
+        ;
+    if (n != 12 || typed[i] != 0)
+        return false;
+    id[14] = 0;
+    snprintf(old, sizeof(old), "%s", OnlineMachineID());
+    if (strcmp(id, old) == 0)
+        return true;
+    snprintf(gMachineID, sizeof(gMachineID), "%s", id);
+    if (gMachineForget[0] == 0)
+        snprintf(gMachineForget, sizeof(gMachineForget), "%s", old);
+    if (strcmp(gMachineForget, gMachineID) == 0)    // (back to the one it was erasing)
+        gMachineForget[0] = 0;
+    SaveMachineID();
+    return true;
+}
+
+/// The hello's computer fields: ,"machine":"..." and, after a switch, ,"forget":"<the old ID>".
+static const char *MachineHelloFields(void)
+{
+    static char fields[80];
+
+    OnlineMachineID();
+    if (gMachineForget[0])
+        snprintf(fields, sizeof(fields), ",\"machine\":\"%s\",\"forget\":\"%s\"", gMachineID, gMachineForget);
+    else
+        snprintf(fields, sizeof(fields), ",\"machine\":\"%s\"", gMachineID);
+    return fields;
+}
+
+/// The lobby welcomed this computer: it has erased the old ID's account, if there was one.
+static void MachineWelcomed(void)
+{
+    if (gMachineForget[0]) {
+        gMachineForget[0] = 0;
+        SaveMachineID();
+    }
+}
+
 /// The signed-in player's name and ID.
 static const char *CurrentProfileName(void)
 {
@@ -515,6 +695,123 @@ void OnlineNoteRecentPlayer(const char *id, const char *name)
     SavePeople();
 }
 
+/// A folder name of team saves ("coop-ID+ID") with one ID changed, the IDs sorted again (as
+/// MMMultiSave.c names them). False if the name doesn't hold that ID.
+static Boolean RenameGroup(const char *name, const char *oldID, const char *newID, char *out, size_t size)
+{
+    char ids[kMaxPlayers][16], tmp[16];
+    const char *dash = strchr(name, '-'), *p;
+    int n = 0, i, j, found = 0;
+    size_t len;
+
+    if (dash == NULL)
+        return false;
+    for (p = dash + 1; *p && n < kMaxPlayers; p += len + (p[len] == '+')) {
+        len = strcspn(p, "+");
+        if (len != 14)
+            return false;
+        memcpy(ids[n], p, 14);
+        ids[n][14] = 0;
+        if (strcmp(ids[n], oldID) == 0) {
+            snprintf(ids[n], 16, "%s", newID);
+            found = 1;
+        }
+        n++;
+    }
+    if (!found)
+        return false;
+    for (i = 0; i < n; i++)
+        for (j = i + 1; j < n; j++)
+            if (strcmp(ids[j], ids[i]) < 0) {
+                memcpy(tmp, ids[i], 16);
+                memcpy(ids[i], ids[j], 16);
+                memcpy(ids[j], tmp, 16);
+            }
+    len = (size_t)snprintf(out, size, "%.*s-", (int)(dash - name), name);
+    for (i = 0; i < n && len < size; i++)
+        len += (size_t)snprintf(out + len, size - len, "%s%s", i ? "+" : "", ids[i]);
+    return true;
+}
+
+/*  Moving to another computer: this profile takes the ID it had there (typed in), so friends
+    and team saves know it again. The profile's friends here go with it, and so do team saves
+    made here under the old ID (their folders are renamed). Returns false if it isn't an ID. */
+Boolean OnlineSetProfileID(const char *profile, const char *typed)
+{
+    char newID[16], oldID[16], line[300], from[1300], to[1300], folder[1100], renamed[200];
+    char *lines = NULL;
+    size_t used = 0, cap = 0, len;
+    FILE *file;
+    DIR *dir;
+    struct dirent *entry;
+
+    if (profile == NULL || profile[0] == 0 || !OnlineNormalizeID(typed, newID))
+        return false;
+    snprintf(oldID, sizeof(oldID), "%s", OnlineProfileID(profile));
+    if (strcmp(oldID, newID) == 0)
+        return true;
+        // Player IDs.txt without this profile's line, then its new one
+    file = fopen(GetAppSupportPath("Player IDs.txt"), "r");
+    if (file != NULL) {
+        while (fgets(line, sizeof(line), file) != NULL) {
+            char *tab = strchr(line, '\t');
+            len = strlen(line);
+            if (tab != NULL && line[0] != '#') {
+                char name[300];
+                snprintf(name, sizeof(name), "%s", tab + 1);
+                name[strcspn(name, "\r\n")] = 0;
+                if (strcmp(name, profile) == 0)
+                    continue;
+            }
+            if (used + len + 1 > cap) {
+                char *more = realloc(lines, cap = (used + len + 1) * 2);
+                if (more == NULL)
+                    break;
+                lines = more;
+            }
+            memcpy(lines + used, line, len + 1);
+            used += len;
+        }
+        fclose(file);
+    }
+    file = fopen(GetAppSupportPath("Player IDs.txt"), "w");
+    if (file == NULL) {
+        free(lines);
+        return false;
+    }
+    if (lines != NULL)
+        fputs(lines, file);
+    else
+        fputs("# Midnight Mansion HD: each player profile's ID (its friend code online)\n", file);
+    fprintf(file, "%s\t%s\n", newID, profile);
+    fclose(file);
+    free(lines);
+        // the friends kept here, unless the new ID already has some on this computer
+    snprintf(from, sizeof(from), "%s", PeoplePath(oldID));
+    snprintf(to, sizeof(to), "%s", PeoplePath(newID));
+    file = fopen(to, "r");
+    if (file != NULL)
+        fclose(file);
+    else
+        rename(from, to);
+    gPeople.ownerID[0] = 0;                 // (read again)
+        // team saves made here under the old ID
+    snprintf(folder, sizeof(folder), "%s/Multiplayer Saves", GetAppSupportPath(""));
+    dir = opendir(folder);
+    if (dir != NULL) {
+        while ((entry = readdir(dir)) != NULL) {
+            if (entry->d_name[0] == '.' || !RenameGroup(entry->d_name, oldID, newID, renamed, sizeof(renamed)))
+                continue;
+            snprintf(from, sizeof(from), "%s/%s", folder, entry->d_name);
+            snprintf(to, sizeof(to), "%s/%s", folder, renamed);
+            rename(from, to);
+        }
+        closedir(dir);
+    }
+    printf("Online: profile %s now has the ID %s (was %s)\n", profile, newID, oldID);
+    return true;
+}
+
 // ---------------------------------------------------------------------------
 // The lobby server's address ("Online.txt", or MM_LOBBY)
 
@@ -578,9 +875,12 @@ static struct {
     int         numGames;
     OnlineFriendStatus friends[kMaxOnlineFriends];
     int         numFriendStatus;
+    OnlineInvite invites[4];
+    int         numInvites;
     Boolean     listArrived;
     char        incoming[kMaxPlayers][64];  ///< hosting: guests the lobby is holding for us
     int         numIncoming;
+    Boolean     pictures;                   ///< the lobby keeps players' pictures (MMPictures.c)
 } gLobby = { kLobbyOff, -1 };
 
 #ifdef MM_HAVE_SOCKETS
@@ -629,11 +929,20 @@ static void LobbySend(const char *line)
 static void SendHelloToLobby(void)
 {
     char line[400], name[160];
+    LifetimeStats *stats = ActiveStats();
 
+        // (with the player's card: their level and mansions beaten, for their friends to see)
     JQuote(name, sizeof(name), CurrentProfileName());
-    snprintf(line, sizeof(line), "{\"op\":\"hello\",\"proto\":%d,\"id\":\"%s\",\"name\":%s}\n", kLobbyProto,
-             OnlineMyID(), name);
+    snprintf(line, sizeof(line), "{\"op\":\"hello\",\"proto\":%d,\"id\":\"%s\",\"name\":%s%s,"
+             "\"card\":{\"level\":%d,\"beaten\":%ld}}\n", kLobbyProto, OnlineMyID(), name, MachineHelloFields(),
+             stats != NULL ? PlayerLevel(stats) : 1, stats != NULL ? stats->mansionsBeaten : 0L);
     LobbySend(line);
+}
+
+void OnlineSendLine(const char *line)
+{
+    if (gLobby.state == kLobbyReady)
+        LobbySend(line);
 }
 
 /// Starts connecting to the lobby (if not already).
@@ -653,6 +962,7 @@ void OnlineConnect(void)
     gLobby.numFriendStatus = 0;
     gLobby.listArrived = false;
     gLobby.numIncoming = 0;
+    gLobby.pictures = false;
     snprintf(host, sizeof(host), "%s", OnlineLobbyAddress());
     colon = strrchr(host, ':');
     if (colon != NULL) {
@@ -709,11 +1019,21 @@ static void HandleLobbyMessage(const char *line)
     op = JStr(&doc, root, "op");
     if (strcmp(op, "welcome") == 0) {
         snprintf(gLobby.motd, sizeof(gLobby.motd), "%s", JStr(&doc, root, "motd"));
+        gLobby.pictures = JNum(&doc, root, "pictures") != 0;    // (older lobbies: none)
+        PicturesLobbyWelcome(gLobby.pictures);
+        MachineWelcomed();
+    } else if (strcmp(op, "picture") == 0) {
+        PicturesReceived(JStr(&doc, root, "id"), JStr(&doc, root, "pv"), JStr(&doc, root, "jpeg"));
+    } else if (strcmp(op, "picture_saved") == 0) {
+        PicturesUploadAnswer(OnlineMyID(), JStr(&doc, root, "pv"), NULL);
+    } else if (strcmp(op, "picture_refused") == 0) {
+        PicturesUploadAnswer(OnlineMyID(), "", JStr(&doc, root, "msg"));
     } else if (strcmp(op, "error") == 0) {
         snprintf(gLobby.error, sizeof(gLobby.error), "%s", JStr(&doc, root, "msg"));
     } else if (strcmp(op, "hosted") == 0) {
         snprintf(gLobby.hostedCode, sizeof(gLobby.hostedCode), "%s", JStr(&doc, root, "code"));
         gLobby.hosted = true;
+        printf("Online: hosting, game code %s\n", gLobby.hostedCode);
     } else if (strcmp(op, "games") == 0) {
         gLobby.numGames = 0;
         arr = JGet(&doc, root, "games");
@@ -738,6 +1058,22 @@ static void HandleLobbyMessage(const char *line)
             snprintf(f->name, sizeof(f->name), "%s", JStr(&doc, c, "name"));
             snprintf(f->code, sizeof(f->code), "%s", JStr(&doc, c, "code"));
             f->online = JNum(&doc, c, "online") != 0;
+            snprintf(f->pv, sizeof(f->pv), "%s", JStr(&doc, c, "pv"));
+            f->level = (int)JNum(&doc, c, "level");
+            f->beaten = (int)JNum(&doc, c, "beaten");
+            if (gLobby.pictures)
+                PictureNoteVersion(f->id, f->pv);
+        }
+        gLobby.numInvites = 0;
+        arr = JGet(&doc, root, "invites");      // (a lobby from before invites has none)
+        for (c = arr >= 0 ? doc.v[arr].child : -1; c >= 0 && gLobby.numInvites < 4; c = doc.v[c].next) {
+            OnlineInvite *inv = &gLobby.invites[gLobby.numInvites++];
+            memset(inv, 0, sizeof(*inv));
+            snprintf(inv->code, sizeof(inv->code), "%s", JStr(&doc, c, "code"));
+            snprintf(inv->hostName, sizeof(inv->hostName), "%s", JStr(&doc, c, "host"));
+            snprintf(inv->hostID, sizeof(inv->hostID), "%s", JStr(&doc, c, "host_id"));
+            snprintf(inv->save, sizeof(inv->save), "%s", JStr(&doc, c, "save"));
+            inv->mode = (int)JNum(&doc, c, "mode");
         }
         gLobby.listArrived = true;
     } else if (strcmp(op, "incoming") == 0) {
@@ -836,6 +1172,8 @@ void OnlinePoll(void)
     }
     if (gLobby.state == kLobbyReady && gLobby.browsing && SDL_GetTicks() - gLobby.lastList >= kListEveryMs)
         SendList();
+    if (gLobby.state == kLobbyReady)
+        PicturesPoll(OnlineMyID(), LobbySend);
 }
 
 void OnlineBrowse(Boolean on)
@@ -850,6 +1188,20 @@ void OnlineBrowse(Boolean on)
 }
 
 /// Offers a game (once connected). mode: kNetModeRelay or kNetModeRace.
+/// Hosting: asks a player in (their game shows the invitation on the main menu).
+void OnlineInvitePlayer(const char *id, const char *saveName)
+{
+    char line[300], quoted[120], norm[16];
+
+    if (!OnlineNormalizeID(id, norm))
+        return;
+    JQuote(quoted, sizeof(quoted), saveName != NULL ? saveName : "");
+    snprintf(line, sizeof(line), "{\"op\":\"invite\",\"to\":\"%s\",\"save\":%s}\n", norm, quoted);
+    LobbySend(line);
+    printf("Online: invited %s%s%s\n", norm, saveName != NULL && saveName[0] ? " to continue " : "",
+           saveName != NULL ? saveName : "");
+}
+
 void OnlineHost(int mode, Boolean isPublic, int character)
 {
     char line[200];
@@ -993,18 +1345,197 @@ int OnlineTakePairedSocket(Uint8 *leftover, int *leftoverLen, int max)
     return sock;
 }
 
+// ---------------------------------------------------------------------------
+// The online leaderboard: a short connection of its own for each request
+
+/// Connects to the lobby, says hello, sends line, and waits (up to timeoutMs) for a reply whose
+/// op is answer (or record_refused / error). The reply line goes in out. Returns false if no
+/// reply came (why says so).
+static Boolean LobbyRequest(const char *line, const char *answer, char *out, size_t size, Uint32 timeoutMs,
+                            char *why, size_t whySize)
+{
+    struct addrinfo hints, *result = NULL;
+    char host[200], *colon, port[16] = "47480", hello[400], name[160], in[16384];
+    int sock, flags, inLen = 0, got;
+    Uint32 start = SDL_GetTicks();
+    fd_set fds;
+    struct timeval tv;
+    Boolean ok = false;
+
+    snprintf(why, whySize, "The lobby server didn't answer.");
+    snprintf(host, sizeof(host), "%s", OnlineLobbyAddress());
+    colon = strrchr(host, ':');
+    if (colon != NULL) {
+        *colon = 0;
+        snprintf(port, sizeof(port), "%s", colon + 1);
+    }
+    memset(&hints, 0, sizeof(hints));
+    hints.ai_family = AF_UNSPEC;
+    hints.ai_socktype = SOCK_STREAM;
+    if (getaddrinfo(host, port, &hints, &result) != 0 || result == NULL) {
+        snprintf(why, whySize, "Can't find the lobby server (no internet?).");
+        return false;
+    }
+    sock = (int)socket(result->ai_family, result->ai_socktype, result->ai_protocol);
+    if (sock < 0) {
+        freeaddrinfo(result);
+        snprintf(why, whySize, "Can't use the network.");
+        return false;
+    }
+    flags = fcntl(sock, F_GETFL, 0);
+    fcntl(sock, F_SETFL, flags | O_NONBLOCK);
+    if (connect(sock, result->ai_addr, result->ai_addrlen) != 0 && errno != EINPROGRESS) {
+        freeaddrinfo(result);
+        close(sock);
+        snprintf(why, whySize, "Can't reach the lobby server.");
+        return false;
+    }
+    freeaddrinfo(result);
+    FD_ZERO(&fds);
+    FD_SET(sock, &fds);
+    tv.tv_sec = (long)(timeoutMs / 1000);
+    tv.tv_usec = (long)(timeoutMs % 1000) * 1000;
+    if (select(sock + 1, NULL, &fds, NULL, &tv) != 1) {
+        close(sock);
+        snprintf(why, whySize, "Can't reach the lobby server.");
+        return false;
+    }
+    JQuote(name, sizeof(name), CurrentProfileName());
+    snprintf(hello, sizeof(hello), "{\"op\":\"hello\",\"proto\":%d,\"id\":\"%s\",\"name\":%s%s}\n",
+             kLobbyProto, OnlineMyID(), name, MachineHelloFields());
+    if (send(sock, hello, strlen(hello), 0) < 0 || send(sock, line, strlen(line), 0) < 0) {
+        close(sock);
+        snprintf(why, whySize, "Lost the connection to the lobby server.");
+        return false;
+    }
+    while (!ok && SDL_GetTicks() - start < timeoutMs) {
+        char *newline;
+        FD_ZERO(&fds);
+        FD_SET(sock, &fds);
+        tv.tv_sec = 0;
+        tv.tv_usec = 100000;
+        SDL_PumpEvents();
+        if (select(sock + 1, &fds, NULL, NULL, &tv) != 1)
+            continue;
+        got = (int)recv(sock, in + inLen, sizeof(in) - 1 - (size_t)inLen, 0);
+        if (got <= 0)
+            break;
+        inLen += got;
+        in[inLen] = 0;
+        while (!ok && (newline = strchr(in, '\n')) != NULL) {
+            static JDoc doc;
+            int root;
+            const char *op;
+            *newline = 0;
+            root = JParse(&doc, in);
+            op = root >= 0 ? JStr(&doc, root, "op") : "";
+            if (strcmp(op, answer) == 0) {
+                snprintf(out, size, "%s", in);
+                ok = true;
+            } else if (strcmp(op, "error") == 0 || strcmp(op, "record_refused") == 0) {
+                snprintf(why, whySize, "%s", JStr(&doc, root, "msg"));
+                close(sock);
+                return false;
+            }
+            memmove(in, newline + 1, strlen(newline + 1) + 1);
+            inLen = (int)strlen(in);
+        }
+        if (inLen >= (int)sizeof(in) - 1)
+            break;
+    }
+    close(sock);
+    return ok;
+}
+
+/// Sends a finished game's record. Returns its place on its board (0: not on it), or -1 with why.
+int OnlineSendRecord(const OnlineRecord *r, char *why, size_t whySize)
+{
+    char line[1200], mansion[160], players[600], quoted[160], reply[400];
+    static JDoc doc;
+    size_t n = 0;
+    int i, root;
+
+    JQuote(mansion, sizeof(mansion), r->mansion);
+    for (i = 0; i < r->numPlayers && i < kMaxPlayers; i++) {
+        JQuote(quoted, sizeof(quoted), r->players[i]);
+        n += (size_t)snprintf(players + n, sizeof(players) - n, "%s%s", i ? "," : "", quoted);
+    }
+    players[n] = 0;
+    snprintf(line, sizeof(line), "{\"op\":\"record\",\"mansion\":%s,\"mkey\":\"%s\",\"difficulty\":%d,"
+             "\"mode\":\"%s\",\"score\":%ld,\"seconds\":%ld,\"secrets\":%d,\"players\":[%s],\"build\":\"%s\"}\n",
+             mansion, r->mkey, r->difficulty, r->mode, r->score, r->seconds, r->secrets, players, r->build);
+    if (!LobbyRequest(line, "recorded", reply, sizeof(reply), 6000, why, whySize))
+        return -1;
+    root = JParse(&doc, reply);
+    return root >= 0 ? (int)JNum(&doc, root, "place") : 0;
+}
+
+/// A mansion's online records for one difficulty: a board for each way of playing. Returns how
+/// many boards (0: none yet), or -1 with why.
+int OnlineGetRecords(const char *mansion, const char *mkey, int difficulty, OnlineBoard *boards, int max,
+                     char *why, size_t whySize)
+{
+    char line[400], quoted[160];
+    static char reply[16384];
+    static JDoc doc;
+    int root, arr, b, rec, pl, count = 0;
+
+    JQuote(quoted, sizeof(quoted), mansion);
+    snprintf(line, sizeof(line), "{\"op\":\"top\",\"mansion\":%s,\"mkey\":\"%s\",\"difficulty\":%d}\n", quoted,
+             mkey != NULL ? mkey : "", difficulty);
+    if (!LobbyRequest(line, "top", reply, sizeof(reply), 6000, why, whySize))
+        return -1;
+    root = JParse(&doc, reply);
+    arr = JGet(&doc, root, "boards");
+    for (b = arr >= 0 ? doc.v[arr].child : -1; b >= 0 && count < max; b = doc.v[b].next) {
+        OnlineBoard *board = &boards[count++];
+        int recs = JGet(&doc, b, "records");
+        snprintf(board->mode, sizeof(board->mode), "%s", JStr(&doc, b, "mode"));
+        board->count = 0;
+        for (rec = recs >= 0 ? doc.v[recs].child : -1; rec >= 0 && board->count < kOnlineBoardSize;
+             rec = doc.v[rec].next) {
+            OnlineRecordLine *l = &board->lines[board->count++];
+            int names = JGet(&doc, rec, "players");
+            l->score = (long)JNum(&doc, rec, "score");
+            l->seconds = (long)JNum(&doc, rec, "seconds");
+            l->secrets = (int)JNum(&doc, rec, "secrets");
+            l->numPlayers = 0;
+            for (pl = names >= 0 ? doc.v[names].child : -1; pl >= 0 && l->numPlayers < kMaxPlayers;
+                 pl = doc.v[pl].next)
+                if (doc.v[pl].type == kJStr && doc.v[pl].str != NULL)
+                    snprintf(l->players[l->numPlayers++], sizeof(l->players[0]), "%s", doc.v[pl].str);
+        }
+    }
+    return count;
+}
+
 #else
 
 void OnlineConnect(void) { snprintf(gLobby.error, sizeof(gLobby.error), "Not available on this system yet."); gLobby.state = kLobbyFailed; }
 void OnlineDisconnect(void) {}
+void OnlineSendLine(const char *line) { (void)line; }
 void OnlinePoll(void) {}
 void OnlineBrowse(Boolean on) { (void)on; OnlineConnect(); }
 void OnlineHost(int mode, Boolean isPublic, int character) { (void)mode; (void)isPublic; (void)character; }
+void OnlineInvitePlayer(const char *id, const char *saveName) { (void)id; (void)saveName; }
 void OnlineJoin(const char *code, const char *hostID) { (void)code; (void)hostID; }
 int OnlineTakePairedSocket(Uint8 *leftover, int *leftoverLen, int max) { (void)leftover; (void)max; *leftoverLen = 0; return -1; }
 Boolean OnlineNextIncoming(char *ticket, size_t size) { (void)ticket; (void)size; return false; }
 int OnlineAttach(const char *ticket, Uint8 *leftover, int *leftoverLen, int max) { (void)ticket; (void)leftover; (void)max; *leftoverLen = 0; return -1; }
 void OnlineStartHostedGame(void) {}
+int OnlineSendRecord(const OnlineRecord *r, char *why, size_t whySize)
+{
+    (void)r;
+    snprintf(why, whySize, "Not available on this system yet.");
+    return -1;
+}
+int OnlineGetRecords(const char *mansion, const char *mkey, int difficulty, OnlineBoard *boards, int max,
+                     char *why, size_t whySize)
+{
+    (void)mansion; (void)mkey; (void)difficulty; (void)boards; (void)max;
+    snprintf(why, whySize, "Not available on this system yet.");
+    return -1;
+}
 
 #endif
 
@@ -1013,12 +1544,21 @@ Boolean OnlineIsReady(void) { return gLobby.state == kLobbyReady; }
 Boolean OnlineFailed(void) { return gLobby.state == kLobbyFailed; }
 Boolean OnlineIsPaired(void) { return gLobby.state == kLobbyPaired; }
 Boolean OnlineListArrived(void) { return gLobby.listArrived; }
+Boolean OnlineLobbyHasPictures(void) { return gLobby.pictures; }
 const char *OnlineError(void) { return gLobby.error; }
 const char *OnlineMessageOfTheDay(void) { return gLobby.motd; }
 const char *OnlineHostedCode(void) { return gLobby.hosted ? gLobby.hostedCode : NULL; }
 const char *OnlinePeerID(void) { return gLobby.peerID; }
 const char *OnlinePeerName(void) { return gLobby.peerName; }
 void OnlineClearError(void) { gLobby.error[0] = 0; }
+
+int OnlineGetInvites(OnlineInvite *out, int max)
+{
+    int i;
+    for (i = 0; i < gLobby.numInvites && i < max; i++)
+        out[i] = gLobby.invites[i];
+    return i;
+}
 
 int OnlineGetGames(OnlineGame *out, int max)
 {

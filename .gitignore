@@ -1,4 +1,6 @@
 build/
+build2/
+build-asan/
 .DS_Store
 __pycache__/
 *.pyc
@@ -6,6 +8,7 @@ __pycache__/
 mmhd-state/
 admin.sock
 build-release/
+build-test/
 dist/
 # never commit private keys or server settings
 *.key

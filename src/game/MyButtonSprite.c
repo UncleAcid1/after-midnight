@@ -193,6 +193,11 @@ void SetCheckboxChecked(SpritePtr spriteP, Boolean checked)
     SetCorrectCheckboxFrame(spriteP, false);
 }
 
+Boolean IsCheckboxChecked(SpritePtr spriteP)
+{
+    return AsButton(spriteP)->isChecked;
+}
+
 /// Attaches a text sprite (TrueType or bitmap font) that is drawn on the button.
 void SetButtonSpriteText(SpritePtr spriteP, SpritePtr textSpriteP)
 {

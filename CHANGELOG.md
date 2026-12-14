@@ -3,7 +3,46 @@
 ## After Midnight 1.2
 
 Controllers and multiplayer: a Controllers menu, each player's own controls, and Arcade Split
-Screen kept in step, on the network and with team saves you can trust.
+Screen kept in step, on the network and with team saves you can trust. Players & Friends with
+pictures, invitations, a picture-card mansion chooser, characters for players 2-4, and an online
+leaderboard.
+
+### Players and friends
+- **Players & Friends** (Options, or Multiplayer → Online → Friends): your profile card with your
+  own picture (a photo cropped to a square, shared through the lobby), level and mansions
+  beaten; friends with their pictures, online or hosting, with a **Join** button that goes
+  straight into their game; the people you played with; adding a friend by code. Works with the
+  mouse, keys and controllers, and during a game.
+- **Invitations**: a host online invites friends from the waiting screen; the invitation shows
+  on their main menu. A host with a team save invites its players at once.
+- **Moving computers**: "Moved from another computer?" takes your old friend code, with your
+  friends and team saves.
+- **This computer's ID and online accounts**: a random ID made once per computer (not from
+  hardware serial numbers), sent to the lobby with every profile's hello; only the server's
+  owner sees it. The lobby remembers each computer as an account, and a friend code can only be
+  used online from its own computer, so nobody can pretend to be you. "This computer's ID" on
+  the profile card shows it, makes a new one (after warning that the lobby's account is erased)
+  or takes your old computer's ID when you move. `mmhd-admin` lists computers, forgets and bans
+  them.
+- **Characters**: players 2-4 are Clover, Ember and Frost (recoloured Jacks), on every screen
+  and computer. In 2-player games player 2 can play Henry instead.
+
+### Choose a Mansion
+- The host of a game on the network or online chooses from **cards with a picture of each
+  mansion's first room**: the game's 11 mansions (with the difficulty), the custom mansions, and
+  first, this group's own saves (with a picture of where they were left off, who played and
+  when). Only saves made by exactly these players are shown. It scrolls with the mouse wheel,
+  keys and controllers. Pictures of the bundled mansions come with the game; a new custom
+  mansion's picture is taken the first time it's played.
+
+### Online leaderboard
+- A beaten mansion's record (score, time, secrets, players) goes to the lobby server, and the
+  Mansion Complete screen says the place you got, or why it wasn't sent: only games played as
+  shipped count (no cheats, testing aids or Fun settings that change how the game plays). Alone,
+  together and Arcade each have a board, per mansion and difficulty; in a game on several
+  computers the host sends it.
+- **Online records** on the High Scores screen (the line under the table, R, or Triangle / Y)
+  and on Choose a Mansion (R, or Square / X, on a card): the top 10 of each board.
 
 ### Controllers
 - **Controllers menu** (Options → Controls → Controllers..., and in the Multiplayer lobby): every
@@ -43,6 +82,11 @@ Screen kept in step, on the network and with team saves you can trust.
 - Ghost Race between a PS3 and a computer: the ghosts were drawn in the wrong places (the
   computers wrote numbers in different byte orders). Network version 5: everyone needs this
   version to play together.
+- Online Arcade Split Screen: no more freezing (sprite times from the other computer's clock);
+  moving blocks, enemies and wall platforms stay in step instead of jittering and
+  rubber-banding at doorways. Network version 7: everyone needs this version to play together.
+- Multiplayer: a direction held when Escape opened the pause menu no longer stays held.
+- Multiplayer Options: Music off stays off, and Softer music is heard at once.
 
 ## After Midnight 1.1
 
@@ -64,7 +108,14 @@ the RPCS3 emulator), and plays together with the Mac and Linux versions.
 - Watching a computer play in relay co-op, the PS3 keeps up instead of falling behind.
 - The menus name the PS3's buttons (Cross, Circle, Square, Triangle).
 - A log on the USB flash drive (`After Midnight log.txt`) for reporting problems.
+- The log shows where each frame's time goes (the game, waiting for the RSX, the swap), and a
+  test setting (`MM_PS3_PIPELINE=1`) lets the PS3 make the next frame while the RSX draws.
 - See [docs/PS3.md](docs/PS3.md) for installing it, in RPCS3 and on a PS3.
+
+### Windows (first test version)
+- A Windows version, built by GitHub Actions on every push (a `.zip` to unzip and run), with
+  the whole game, split screen, and LAN and online play with the other versions. Its log is
+  `After Midnight log.txt` next to the saves. See [docs/BUILDING.md](docs/BUILDING.md).
 
 ### Everywhere
 - Relay co-op computes the same game on every computer (the game's own sine, cosine and random
@@ -77,6 +128,11 @@ the RPCS3 emulator), and plays together with the Mac and Linux versions.
   for whose turn it is, and signs whose text fills the board.
 - Random Mansion: a long name is drawn smaller to stay on the sign.
 - Less memory: pictures are no longer kept twice once they are on the graphics card.
+- Custom mansions: nine signs in Catacombs, A Deserted Holiday Village and the two Faces
+  mansions showed "the text for this sign could not be found" (their files had the text's name
+  in quotes after the number); they now show their text, and the files can exist on Windows.
+- Network games: once a game has started, a guest ignores a second start or player list from
+  the network (found by sending a guest random and broken messages).
 
 ## After Midnight 1.0
 

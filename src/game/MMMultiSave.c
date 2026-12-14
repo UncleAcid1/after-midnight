@@ -43,8 +43,12 @@ static const char *GroupFolder(int mode, char ids[][16], int count, Boolean crea
     if (count < 2 || count > kMaxPlayers)
         return NULL;
     for (i = 0; i < count; i++) {
+        const char *c;
         if (strlen(ids[i]) != 14)
             return NULL;
+        for (c = ids[i]; *c; c++)       // (IDs come from other computers: a folder name, nothing more)
+            if (!((*c >= 'A' && *c <= 'Z') || (*c >= '0' && *c <= '9') || *c == '-'))
+                return NULL;
         memcpy(sorted[i], ids[i], 16);
     }
     qsort(sorted, (size_t)count, sizeof(sorted[0]), CompareIDs);
@@ -70,7 +74,7 @@ static int CurrentGroup(char ids[][16], char names[][64], int *characters)
     for (p = 0; p < n && p < kMaxPlayers; p++) {
         snprintf(names[p], 64, "%s", GetPlayerProfileName(p));
         characters[p] = GetPlayerCharacter(p);
-        if (NetIsConnected() || NetGameActive())
+        if (NetIsConnected() || NetGameActive() || NetPlayedTogether())
             snprintf(ids[p], 16, "%s", NetPlayerID(p));
         else
             snprintf(ids[p], 16, "%s", OnlineProfileID(names[p]));
@@ -116,6 +120,7 @@ Boolean MultiSaveWrite(int mode, const char *saveName)
         fprintf(file, "player = %s\t%d\t%ld\t%s\n", ids[p], characters[p], GetPlayerLoot(p), names[p]);
     fprintf(file, "turn = %s\n", ids[GetActivePlayer() >= 0 && GetActivePlayer() < n ? GetActivePlayer() : 0]);
     fclose(file);
+    MansionPicturesSaveMade(path);      // (where they are, for the mansion chooser)
     printf("Multiplayer game saved: %s/%s\n", folder, saveName);
     return true;
 }
@@ -233,6 +238,47 @@ int MultiSaveList(int mode, char ids[][16], int count, MultiSaveInfo *out, int m
     closedir(dir);
     qsort(out, (size_t)n, sizeof(MultiSaveInfo), CompareNewestFirst);
     return n;
+}
+
+/// The newest team save (of that kind) this player is in, with anyone: for inviting that team
+/// to continue it (hosting online). False if there's none.
+Boolean MultiSaveNewestWithPlayer(int mode, const char *id, MultiSaveInfo *out)
+{
+    char folder[1100], prefix[16], ids[kMaxPlayers][16];
+    const char *p;
+    struct dirent *entry;
+    MultiSaveInfo *one;
+    Boolean found = false;
+    size_t len;
+    DIR *dir;
+    int n;
+
+    if (id == NULL || strlen(id) != 14 || (one = malloc(sizeof(MultiSaveInfo))) == NULL)
+        return false;
+    snprintf(prefix, sizeof(prefix), "%s-", ModeName(mode));
+    snprintf(folder, sizeof(folder), "%s/Multiplayer Saves", GetAppSupportPath(""));
+    dir = opendir(folder);
+    if (dir == NULL) {
+        free(one);
+        return false;
+    }
+    while ((entry = readdir(dir)) != NULL) {
+        if (strncmp(entry->d_name, prefix, strlen(prefix)) != 0 || strstr(entry->d_name, id) == NULL)
+            continue;
+        for (n = 0, p = entry->d_name + strlen(prefix); *p && n < kMaxPlayers; p += len + (p[len] == '+')) {
+            len = strcspn(p, "+");
+            if (len != 14)
+                break;
+            snprintf(ids[n++], 16, "%.14s", p);
+        }
+        if (n >= 2 && MultiSaveList(mode, ids, n, one, 1) == 1 && (!found || one->savedAt > out->savedAt)) {
+            *out = *one;
+            found = true;
+        }
+    }
+    closedir(dir);
+    free(one);
+    return found;
 }
 
 /// The saves of whoever plays now (the multiplayer setup's players).

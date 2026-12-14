@@ -1,5 +1,6 @@
-# Builds After Midnight on every push: Linux (to check it still builds) and the PS3 package.
-# The PS3 package is on the run's page under "Artifacts" (see docs/PS3.md).
+# Builds After Midnight on every push: Linux (to check it still builds), the PS3 package and
+# the Windows version. The PS3 package and the Windows zip are on the run's page under
+# "Artifacts" (see docs/PS3.md and docs/BUILDING.md).
 # The Mac DMG stays a local build (platform/macos/make_dmg.sh): macOS runners cost ten times
 # the free minutes.
 name: Build
@@ -26,6 +27,43 @@ jobs:
         run: |
           cmake -B build -DCMAKE_BUILD_TYPE=Release
           cmake --build build -j"$(nproc)"
+
+  windows:
+    name: Windows
+    runs-on: ubuntu-24.04
+    # Cross-compiled with MinGW-w64 against SDL2's official MinGW development files
+    env:
+      SDL2_VERSION: 2.32.10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install MinGW-w64
+        run: sudo apt-get update && sudo apt-get install -y cmake gcc-mingw-w64-x86-64
+      - name: Download SDL2 for MinGW
+        run: |
+          curl -fsSL -o sdl.tar.gz "https://github.com/libsdl-org/SDL/releases/download/release-$SDL2_VERSION/SDL2-devel-$SDL2_VERSION-mingw.tar.gz"
+          mkdir sdl && tar -xzf sdl.tar.gz -C sdl
+      - name: Build
+        run: |
+          cmake -B build-win -DCMAKE_BUILD_TYPE=Release \
+                -DCMAKE_TOOLCHAIN_FILE=platform/windows/mingw-w64.cmake \
+                -DSDL2_DIR="$PWD/sdl/SDL2-$SDL2_VERSION/x86_64-w64-mingw32/lib/cmake/SDL2"
+          cmake --build build-win -j"$(nproc)"
+      - name: Put the game together (the program, SDL2.dll, the game data and the extras)
+        id: name
+        run: |
+          name="After-Midnight-Windows-$(echo $GITHUB_SHA | cut -c1-7)"
+          mkdir -p "out/After Midnight"
+          cp "build-win/Midnight Mansion HD.exe" "out/After Midnight/"
+          cp "sdl/SDL2-$SDL2_VERSION/x86_64-w64-mingw32/bin/SDL2.dll" "out/After Midnight/"
+          cp -R "original/Midnight Mansion HD.app/Contents/Resources/Game Data" "out/After Midnight/"
+          cp -R extras "out/After Midnight/Game Data Extras"
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+      - name: Upload the game
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.name.outputs.name }}
+          path: out
+          retention-days: 3         # it is big: GitHub keeps it three days
 
   ps3:
     name: PS3 package

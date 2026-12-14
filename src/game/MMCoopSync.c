@@ -17,6 +17,11 @@
  * collected or put back, a one-shot event done, a room explored, lit or put on the map, and
  * changes to the score, the secrets found and the items carried (as differences, so two
  * players collecting at once both count), along with the events above.
+ *
+ * The save statue stands on the pedestal the team saved at last, in everyone's game.
+ *
+ * Shields are each player's own: one picked up gives every player a shield, and a shield
+ * used is gone only for whoever used it. Keys and the rest stay the team's.
  */
 
 #include "MMGame.h"
@@ -54,17 +59,22 @@ typedef struct TeamNet {
     long    score;
     short   secrets;
     ObjectsCarriedRec objects;
+    long    shieldPickups;      ///< shields picked up by anyone (each gave every player one)
+    long    shieldsSent;        ///< of those, as last sent or heard of
+    long    pedestal;           ///< the team's last save pedestal, as last sent or heard of
 } TeamNet;
 
 enum {
     kOpObjectAdd = 1, kOpObjectRemove, kOpDoOnceAdd, kOpDoOnceRemove, kOpRoom, kOpLitRoom, kOpMapRoom,
-    kOpScore, kOpSecrets, kOpItem, kOpLantern, kOpBackpack, kOpEvent
+    kOpScore, kOpSecrets, kOpItem, kOpLantern, kOpBackpack, kOpEvent, kOpPedestal
 };
 
 static CoopQueue gCoopQueue;            // shared by every player's game (see CoopSyncShareState)
 static TeamNet gTeamNet;                // shared too
 static unsigned long gCoopSeenSeq = 0;  // per player's game: events up to here are done
 static Boolean gCoopApplying = false;   // per player's game: replaying someone else's event
+static long gShieldsSeen = 0;           // per player's game: team shield pickups given here
+static long gPedestalShown = 0;         // per player's game: the save statue stands there
 
 void CoopSyncShareState(void (*share)(void *, size_t))
 {
@@ -79,10 +89,69 @@ void CoopSyncReset(void)
     gCoopQueue.nextSeq = 1;
     gCoopSeenSeq = 0;
     gCoopApplying = false;
+    gShieldsSeen = 0;
+    gPedestalShown = gLastSavePedestalObjectID;
     memset(&gTeamNet, 0, sizeof(gTeamNet));
     gTeamNet.score = gScore;
     gTeamNet.secrets = gNumSecretsFound;
     gTeamNet.objects = gObjects;
+    gTeamNet.pedestal = gLastSavePedestalObjectID;
+}
+
+// ---------------------------------------------------------------------------
+// Shields: everyone gets one
+
+/// Split screen co-op: shields aren't the team's (see the top).
+Boolean CoopShieldsPerPlayer(void)
+{
+    return SplitScreenActive() && SplitScreenMode() == kSplitModeCoop;
+}
+
+/// This player picked up a shield (and has it already): the others get one each.
+void CoopShieldPickedUp(void)
+{
+    if (!CoopShieldsPerPlayer())
+        return;
+    gTeamNet.shieldPickups++;
+    gShieldsSeen++;
+}
+
+/// In this player's game, each frame: the shields the others picked up.
+void CoopGiveTeamShields(void)
+{
+    if (!CoopShieldsPerPlayer())
+        return;
+    while (gShieldsSeen < gTeamNet.shieldPickups) {
+        gShieldsSeen++;
+        if (AddItemToStats(kShieldItem))
+            gObjects.counts[kShieldItem]++;
+    }
+}
+
+/// In this player's game, each frame: someone saved (or changed their mind), so the statue
+/// moves to the team's last save pedestal, if that's in this room. (The one who saved has
+/// their statue already, turning to stone.)
+void CoopShowSaveStatue(void)
+{
+    SpritePtr spriteP, nextP;
+    Boolean animating = false;
+
+    if (!CoopShieldsPerPlayer() || gPedestalShown == gLastSavePedestalObjectID ||
+        gCurrentGameMode != kPlayingGameMode)
+        return;
+    gPedestalShown = gLastSavePedestalObjectID;
+    for (spriteP = SWGetNextSprite(gStatueSpriteLayerP, NULL); spriteP != NULL; spriteP = nextP) {
+        nextP = SWGetNextSprite(gStatueSpriteLayerP, spriteP);
+        if (spriteP->spriteRemoval != kDontRemoveSprite)
+            continue;
+        if (STATUE(spriteP)->otherStatueP == NULL)
+            SWRemoveSpriteFromAnimation(spriteP, true);     // a standing statue
+        else if (STATUE(spriteP)->pedestalP != NULL &&
+                 GAME_SPRITE(STATUE(spriteP)->pedestalP)->objectID == gLastSavePedestalObjectID)
+            animating = true;
+    }
+    if (!animating && gLastSavePedestalObjectID != 0)
+        CreateGrayStatueOnSavePedestals();
 }
 
 // ---------------------------------------------------------------------------
@@ -119,6 +188,8 @@ static void SendEventOp(const CoopEvent *e)
 {
     Uint8 *p;
 
+    GameLog("team: sent event %d (room %d, object %ld, action %d)", e->kind, e->room, e->objectID, e->action);
+
     if (!TeamNetRecording() || (p = OutRoom(28)) == NULL)
         return;
     p[0] = kOpEvent;
@@ -146,6 +217,61 @@ static void PutDelta(int op, int index, long delta)
 
 /// Once a frame on several computers (after this computer's game ran; playing once it has
 /// started): what changed here goes out.
+/// Order-free fingerprint of a list (the computers may have added the same things in another order).
+static Uint32 SetHash(const long *longs, const short *shorts, long count)
+{
+    Uint32 h = 0, x;
+    long i;
+
+    for (i = 0; i < count; i++) {
+        x = (Uint32)(longs != NULL ? longs[i] : shorts[i]) * 2654435761u;
+        x ^= x >> 15;
+        h += x * 2246822519u;
+    }
+    return h;
+}
+
+/*  Testing aid: MM_DEBUG_TEAM_LOG=<file> writes the team's game every second (score, secrets,
+    items, what's collected and done, the rooms explored), to compare the computers' files: once
+    nobody is playing and the last messages have arrived, their last lines should be the same.
+    (The test version writes team.txt next to frames.txt.) */
+static void LogTeamState(void)
+{
+    static FILE *log = NULL;
+    static Boolean tried = false;
+    static Uint32 last = 0;
+    extern long gObjectArray[], gNextFreeObjectIndex, gDoOnceArray[], gNextDoOnceIndex;
+    extern short gRoomArray[], gNextRoomArrayIndex;
+
+    if (!tried) {
+        const char *path = getenv("MM_DEBUG_TEAM_LOG");
+        char derived[1100];
+        tried = true;
+        if (path == NULL && getenv("MM_DEBUG_NET_LOG") != NULL) {
+            snprintf(derived, sizeof(derived), "%s", getenv("MM_DEBUG_NET_LOG"));
+            if (strrchr(derived, '/') != NULL)
+                snprintf(strrchr(derived, '/') + 1, sizeof(derived) - (size_t)(strrchr(derived, '/') + 1 - derived),
+                         "team.txt");
+            else
+                snprintf(derived, sizeof(derived), "team.txt");
+            path = derived;
+        }
+        if (path != NULL && path[0])
+            log = fopen(path, "w");
+    }
+    if (log == NULL || SDL_GetTicks() - last < 1000)
+        return;
+    last = SDL_GetTicks();
+    fprintf(log, "%u score %ld secrets %d items %d,%d,%d,%d,%d,%d shields picked up %ld lantern %d backpack %d objects %ld/%08x "
+            "done %ld/%08x rooms %d/%08x\n", (unsigned)last, (long)gScore, (int)gNumSecretsFound,
+            gObjects.counts[0], gObjects.counts[1], gObjects.counts[2], gObjects.counts[3], gObjects.counts[4],
+            gObjects.counts[5], gTeamNet.shieldPickups, (int)gObjects.hasLantern, (int)gObjects.hasBackpack,
+            gNextFreeObjectIndex, (unsigned)SetHash(gObjectArray, NULL, gNextFreeObjectIndex),
+            gNextDoOnceIndex, (unsigned)SetHash(gDoOnceArray, NULL, gNextDoOnceIndex),
+            (int)gNextRoomArrayIndex, (unsigned)SetHash(NULL, gRoomArray, gNextRoomArrayIndex));
+    fflush(log);
+}
+
 void CoopSyncNetFrame(Boolean playing)
 {
     int i;
@@ -162,8 +288,18 @@ void CoopSyncNetFrame(Boolean playing)
     }
     PutDelta(kOpScore, 0, gScore - gTeamNet.score);
     PutDelta(kOpSecrets, 0, gNumSecretsFound - gTeamNet.secrets);
-    for (i = 0; i < 7; i++)
+    for (i = 0; i < kShieldItem; i++)
         PutDelta(kOpItem, i, gObjects.counts[i] - gTeamNet.objects.counts[i]);
+    PutDelta(kOpItem, kShieldItem, gTeamNet.shieldPickups - gTeamNet.shieldsSent);
+    gTeamNet.shieldsSent = gTeamNet.shieldPickups;
+    if (gLastSavePedestalObjectID != gTeamNet.pedestal) {
+        Uint8 *p = OutRoom(5);
+        if (p != NULL) {
+            p[0] = kOpPedestal;
+            NetPutU32(p + 1, (Uint32)gLastSavePedestalObjectID);
+            gTeamNet.pedestal = gLastSavePedestalObjectID;
+        }
+    }
     PutDelta(kOpLantern, 0, gObjects.hasLantern && !gTeamNet.objects.hasLantern);
     PutDelta(kOpBackpack, 0, gObjects.hasBackpack && !gTeamNet.objects.hasBackpack);
     gTeamNet.score = gScore;
@@ -172,6 +308,7 @@ void CoopSyncNetFrame(Boolean playing)
     if (gTeamNet.outLen > 0)
         NetSendTeamOps(gTeamNet.out, gTeamNet.outLen);
     gTeamNet.outLen = 0;
+    LogTeamState();
 }
 
 /// What another computer's player did: done here too.
@@ -208,6 +345,8 @@ void CoopSyncReceiveOps(int from, const Uint8 *ops, int length)
             delta = (long)(Sint32)NetGetU32(ops + n + 2);
             switch (op) {
                 case kOpScore:
+                    if (delta >= 100 || delta <= -100)
+                        GameLog("team: player %d scored %ld", from + 1, delta);
                     gScore += delta;
                     gTeamNet.score += delta;
                     break;
@@ -216,15 +355,21 @@ void CoopSyncReceiveOps(int from, const Uint8 *ops, int length)
                     gTeamNet.secrets = (short)(gTeamNet.secrets + delta);
                     break;
                 case kOpItem:
-                    if (index < 7) {
+                    GameLog("team: player %d changed item %d by %ld", from + 1, index, delta);
+                    if (index == kShieldItem) {
+                        gTeamNet.shieldPickups += delta;   // given out by CoopGiveTeamShields
+                        gTeamNet.shieldsSent += delta;
+                    } else if (index < kShieldItem) {
                         gObjects.counts[index] = (short)SDL_max(0, gObjects.counts[index] + delta);
                         gTeamNet.objects.counts[index] = gObjects.counts[index];
                     }
                     break;
                 case kOpLantern:
+                    GameLog("team: player %d got the lantern", from + 1);
                     gObjects.hasLantern = gTeamNet.objects.hasLantern = true;
                     break;
                 default:
+                    GameLog("team: player %d got the backpack", from + 1);
                     gObjects.hasBackpack = gTeamNet.objects.hasBackpack = true;
                     break;
             }
@@ -245,7 +390,15 @@ void CoopSyncReceiveOps(int from, const Uint8 *ops, int length)
             e->y = NetGetF32(ops + n + 16);
             e->param = (int)(Sint32)NetGetU32(ops + n + 20);
             e->action = (short)NetGetU16(ops + n + 24);
+            GameLog("team: player %d's event %d (room %d, object %ld, action %d)", from + 1, e->kind, e->room,
+                    e->objectID, e->action);
             n += 28;
+        } else if (op == kOpPedestal) {
+            if (n + 5 > length)
+                break;
+            gLastSavePedestalObjectID = gTeamNet.pedestal = (long)(Sint32)NetGetU32(ops + n + 1);
+            GameLog("team: player %d saved at pedestal %ld", from + 1, gLastSavePedestalObjectID);
+            n += 5;
         } else {
             break;                  // unknown: the rest can't be read
         }

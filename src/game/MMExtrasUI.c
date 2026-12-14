@@ -8,6 +8,13 @@
 #include "MMProtos.h"
 #include "BKGL.h"
 
+/// During a game for several players the Fun settings change how it plays for everyone: they're
+/// greyed out until the game is over, and the description box says so.
+static Boolean FunSettingsLocked(void)
+{
+    return NetGameActive() || SplitScreenActive();
+}
+
 // ---------------------------------------------------------------------------
 // Solid boxes
 
@@ -135,8 +142,8 @@ void AddExtrasItemsToOptionsDialog(SpriteLayerPtr layerP, SWRect *dialogRectP, i
         v = (short)(top + scale * 50.0f * (i % perColumn));
         checkboxP = AddCheckboxToOptionsDialog(options[i].label, GetExtrasOptionButtonIndex(tab, i),
                                                options[i].valueP, layerP, checkboxScale, h, v);
-            // two computers share the host's Fun settings for the whole game
-        if (checkboxP != NULL && tab == kExtrasTabFun && NetGameActive())
+            // the players share the Fun settings for the whole game (on several computers, the host's)
+        if (checkboxP != NULL && tab == kExtrasTabFun && FunSettingsLocked())
             SetButtonDimmedMode(checkboxP, true);
     }
 
@@ -191,15 +198,19 @@ void UpdateExtrasOptionDescription(SpriteLayerPtr layerP, int tab)
         return;
     if (want >= count)
         want = -1;
+    if (want < 0 && tab == kExtrasTabFun && FunSettingsLocked())
+        want = -2;          // (the note, when no option is pointed at)
     if (want != d->shown) {
         d->alpha -= kStep;
         if (d->alpha <= 0) {
             d->alpha = 0;
             d->shown = want;
-            SetBMTextSpriteText(d->textP, want >= 0 ? options[want].description : "");
+            SetBMTextSpriteText(d->textP, want >= 0 ? options[want].description : want == -2 ?
+                                "These change how the game plays for everyone, so they can't be changed until "
+                                "this game is over." : "");
         }
     }
-    else if (d->shown >= 0 && d->alpha < 0x10000) {
+    else if (d->shown != -1 && d->alpha < 0x10000) {
         d->alpha += kStep;
         if (d->alpha > 0x10000)
             d->alpha = 0x10000;

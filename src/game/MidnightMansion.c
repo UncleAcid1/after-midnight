@@ -9,6 +9,16 @@
  */
 
 #include "MMGame.h"
+#if !defined(MM_PS3) && !defined(_WIN32)
+#include <execinfo.h>
+#include <signal.h>
+#include <time.h>
+#include <unistd.h>
+#define MM_HAVE_CRASH_LOG 1
+#elif defined(_WIN32)
+#include <io.h>
+#include <signal.h>
+#endif
 
 // ---------------------------------------------------------------------------
 // Globals
@@ -179,12 +189,154 @@ SpriteLayerPtr gBackgroundScreenSpriteLayerP, gRearBackgroundPictureSpriteLayerP
 // ---------------------------------------------------------------------------
 // Startup
 
+#ifdef MM_HAVE_CRASH_LOG
+/// Where it was, into the log (stderr), as the game goes down.
+static void WriteBacktrace(void)
+{
+    void *frames[64];
+    int n = backtrace(frames, 64);
+
+    backtrace_symbols_fd(frames, n, STDERR_FILENO);
+}
+
+static void CrashHandler(int sig)
+{
+    static const char text[] = "\nThe game crashed (signal ";
+    char number[4] = { (char)('0' + sig / 10 % 10), (char)('0' + sig % 10), ')', '\n' };
+
+    if (write(STDERR_FILENO, text, sizeof(text) - 1) < 0 || write(STDERR_FILENO, number, 4) < 0)
+        _exit(1);
+    WriteBacktrace();
+    NetCrashNote();             // (the network logs, as far as they got)
+    signal(sig, SIG_DFL);
+    raise(sig);
+}
+
+static void AssertFailed(const char *filename, const char *functionname, int lineNum)
+{
+    SW_UNUSED(filename);
+    SW_UNUSED(functionname);
+    SW_UNUSED(lineNum);
+    WriteBacktrace();       // (SWAssertFail said which check, and quits after this)
+}
+
+/*  A Mac app has no terminal, so what the game prints (and a crash or a failed check, with
+    where it happened) goes to "After Midnight log.txt" next to the preferences; the last run's
+    is kept as "After Midnight log previous.txt". Run from a terminal, it prints there.
+
+    The test version (cmake -DMM_TEST_BUILD=ON; make_dmg.sh test) keeps each run's logs in a
+    folder of their own, "Test logs/<date and time>" next to the preferences: the log, and in a
+    game on several computers each frame's state check (frames.txt) and everything that goes into
+    it for the last minute or two (dump-a.txt, dump-b.txt), to compare with the others' when the
+    games get out of step. */
+static void StartLog(void)
+{
+    char path[1100], old[1100];
+    Boolean toFile = !isatty(STDOUT_FILENO);
+
+    signal(SIGSEGV, CrashHandler);
+    signal(SIGBUS, CrashHandler);
+    signal(SIGILL, CrashHandler);
+    signal(SIGFPE, CrashHandler);
+    signal(SIGABRT, CrashHandler);
+    SWSetAssertionFailureCallback(AssertFailed);
+#ifdef MM_TEST_BUILD
+    {
+        char folder[1000], stamp[64];
+        time_t now = time(NULL);
+        strftime(stamp, sizeof(stamp), "%Y-%m-%d %H.%M.%S", localtime(&now));
+        MMCreateDirectory(GetAppSupportPath(NULL), "Test logs");
+        snprintf(folder, sizeof(folder), "%s", GetAppSupportPath("Test logs"));
+        MMCreateDirectory(folder, stamp);
+        snprintf(folder + strlen(folder), sizeof(folder) - strlen(folder), "/%s", stamp);
+        snprintf(path, sizeof(path), "%s/frames.txt", folder);
+        if (getenv("MM_DEBUG_NET_LOG") == NULL)
+            setenv("MM_DEBUG_NET_LOG", path, 1);
+        if (getenv("MM_DEBUG_CHECKSUM") == NULL)
+            setenv("MM_DEBUG_CHECKSUM", "all", 1);
+        snprintf(path, sizeof(path), "%s/log.txt", folder);
+        old[0] = '\0';
+        if (toFile && freopen(path, "w", stdout) != NULL) {
+            setvbuf(stdout, NULL, _IOLBF, 0);
+            dup2(fileno(stdout), STDERR_FILENO);
+            setvbuf(stderr, NULL, _IONBF, 0);
+        } else
+            setvbuf(stdout, NULL, _IOLBF, 0);
+        printf("After Midnight test version: logs in %s\n", folder);
+        return;
+    }
+#endif
+#ifdef __APPLE__
+    if (!toFile)
+        return;
+    snprintf(path, sizeof(path), "%s", GetAppSupportPath("After Midnight log.txt"));
+    snprintf(old, sizeof(old), "%s", GetAppSupportPath("After Midnight log previous.txt"));
+    remove(old);
+    rename(path, old);
+    if (freopen(path, "w", stdout) == NULL)
+        return;
+    setvbuf(stdout, NULL, _IOLBF, 0);
+    dup2(fileno(stdout), STDERR_FILENO);    // one file, in the order things happened
+    setvbuf(stderr, NULL, _IONBF, 0);
+#else
+    SW_UNUSED(toFile);
+    SW_UNUSED(path);
+    SW_UNUSED(old);
+    setvbuf(stdout, NULL, _IOLBF, 0);       // (a log being kept by whoever started it is up to date)
+#endif
+}
+#endif
+
+#ifdef _WIN32
+static void WindowsCrashHandler(int sig)
+{
+    fprintf(stderr, "\nThe game crashed (signal %d)\n", sig);
+    fflush(stderr);
+    NetCrashNote();             // (the network logs, as far as they got)
+    signal(sig, SIG_DFL);
+    raise(sig);
+}
+
+/*  A Windows program started from Explorer has no console: what the game prints goes to
+    "After Midnight log.txt" next to the preferences (%APPDATA%\ActionSoft\Midnight Mansion),
+    the last run's kept as "After Midnight log previous.txt", as on the Mac. */
+static void StartWindowsLog(void)
+{
+    char path[1100], old[1100];
+
+    signal(SIGSEGV, WindowsCrashHandler);
+    signal(SIGILL, WindowsCrashHandler);
+    signal(SIGFPE, WindowsCrashHandler);
+    signal(SIGABRT, WindowsCrashHandler);
+    if (_isatty(_fileno(stdout)))
+        return;
+    snprintf(path, sizeof(path), "%s", GetAppSupportPath("After Midnight log.txt"));
+    snprintf(old, sizeof(old), "%s", GetAppSupportPath("After Midnight log previous.txt"));
+    remove(old);
+    rename(path, old);
+        // both into one file, in the order things happened: each appends, unbuffered (Windows
+        // has no line buffering)
+    if (freopen(path, "a", stdout) == NULL)
+        return;
+    setvbuf(stdout, NULL, _IONBF, 0);
+    if (freopen(path, "a", stderr) != NULL)
+        setvbuf(stderr, NULL, _IONBF, 0);
+}
+#endif
+
 int main(int argc, char *argv[])
 {
     SW_UNUSED(argc);
     SW_UNUSED(argv);
 #ifdef MM_PS3
     PS3PlatformInit(argc, argv);    // folders, the log on the USB drive
+#endif
+#ifdef MM_HAVE_CRASH_LOG
+    CreateAppSupportDirectories();  // (the log goes there)
+    StartLog();
+#elif defined(_WIN32)
+    CreateAppSupportDirectories();
+    StartWindowsLog();
 #endif
     InitVariables();
     Randomize();
@@ -324,6 +476,11 @@ void CreateAndAddSpriteLayers(void)
         &gOptionsDialogPane3LayerP, &gOptionsDialogPane4LayerP,
         &gTextSpriteLayerP, &gCustomCursorSpriteLayerP, &gFadeToBlackSpriteLayerP
     };
+    SpriteLayerPtr *realTimeLayers[] = {
+        &gTopSpriteLayerP, &gFPSDisplaySpriteLayerP, &gPausedSpriteLayerP, &gCustomDialogSpriteLayerP,
+        &gOptionsDialogPane1LayerP, &gOptionsDialogPane2LayerP, &gOptionsDialogPane3LayerP,
+        &gOptionsDialogPane4LayerP, &gTextSpriteLayerP, &gCustomCursorSpriteLayerP, &gFadeToBlackSpriteLayerP
+    };
     size_t i;
 
     for (i = 0; i < sizeof(creationOrder) / sizeof(creationOrder[0]); i++)
@@ -331,6 +488,11 @@ void CreateAndAddSpriteLayers(void)
     for (i = 0; i < sizeof(drawingOrder) / sizeof(drawingOrder[0]); i++)
         SWAddSpriteLayer(gSpriteWorldP, *drawingOrder[i]);
     // gHiddenTriggerItemsSpriteLayerP is created but never drawn, as in the original.
+
+        // what isn't play: in a game shared by several computers these keep moving while play
+        // waits for the next frame (SWSetFixedClock)
+    for (i = 0; i < sizeof(realTimeLayers) / sizeof(realTimeLayers[0]); i++)
+        SWSetSpriteLayerRealTime(*realTimeLayers[i], true);
 }
 
 /// Creates the 640x480 game world in a window (or full screen, per preferences).
@@ -433,9 +595,9 @@ void SetUpTileColorVariations(void)
                                    (unsigned short)(int)(tileColorVars[tint][1] * (float)gray),
                                    (unsigned short)(int)(tileColorVars[tint][2] * (float)gray), 0xffff);
         }
-        b = GetRandomFloat(0.93f, 1.0f);
-        g = GetRandomFloat(0.93f, 1.0f);
-        r = GetRandomFloat(0.93f, 1.0f);
+        b = GetCosmeticRandomFloat(0.93f, 1.0f);
+        g = GetCosmeticRandomFloat(0.93f, 1.0f);
+        r = GetCosmeticRandomFloat(0.93f, 1.0f);
         SWSetTileColorForRange(gSpriteWorldP, base + 0x666, base + 0x673,
                                (unsigned short)(int)((float)level * r), (unsigned short)(int)((float)level * g),
                                (unsigned short)(int)((float)level * b), 0xffff);
@@ -689,7 +851,8 @@ void RunMainLoop(void)
         }
         GiveOSTime();
         ProcessSDLEvents();
-        if (!gMMIsActive)
+            // (in the background a shared game goes on: the others are still playing)
+        if (!gMMIsActive && !NetIsConnected())
             continue;
         if (gGameIsPaused) {
             HandlePausedScreenCallback();
@@ -977,6 +1140,63 @@ void StartTutorialMansion(void)
     }
 }
 
+/// Testing aid: MM_DEBUG_PROFILE=<name> plays as that profile (made if it doesn't exist).
+static void DebugUseProfile(void)
+{
+    const char *profile = getenv("MM_DEBUG_PROFILE");
+    unsigned char name[256];
+    size_t len;
+
+    if (profile == NULL || profile[0] == 0)
+        return;
+    len = strlen(profile) > 63 ? 63 : strlen(profile);
+    name[0] = (unsigned char)len;
+    memcpy(name + 1, profile, len);
+    if (LoadProfileFromDisk(name) != 0)
+        CreateNewProfile(name);
+}
+
+/// Testing aid (MM_DEBUG_NET): a guest, in: plays the host's game (a new one, or a saved one).
+static void DebugStartJoinedGame(void)
+{
+    if (NetContinuedSavePath() != NULL && NetMode() == kNetModeArcade)
+        SplitContinueSave(NetContinuedSavePath());
+    else if (NetContinuedSavePath() != NULL)
+        MultiplayerContinueSave(NetContinuedSavePath());
+    else
+        StartCustomMansion();
+}
+
+/// Testing aid for games over the internet (the lobby server; MM_LOBBY for a test one):
+/// MM_DEBUG_NET=host-online:<mode> hosts a public game (mode 0 Co-op, 1 Ghost Race), starting
+/// once MM_DEBUG_NET_START players are in, with mansion MM_DEBUG_AUTOSTART (0 if not set);
+/// join-online:<friend ID or game code> joins one. (host:<mode> and join:<address>, below, are
+/// the same on the local network.)
+static Boolean DebugOnlineStart(void)
+{
+    const char *net = getenv("MM_DEBUG_NET");
+    int result;
+
+    if (net == NULL)
+        return false;
+    if (strncmp(net, "host-online:", 12) == 0) {
+        result = MultiplayerConnectOnline(atoi(net + 12), true, true, NULL, NULL);
+        if (result == kMultiplayerNewGame)
+            return false;   // the host goes on to MM_DEBUG_AUTOSTART's mansion
+    } else if (strncmp(net, "join-online:", 12) == 0) {
+        char id[16];
+        Boolean isID = OnlineNormalizeID(net + 12, id);
+        result = MultiplayerConnectOnline(kNetModeRelay, false, false, isID ? NULL : net + 12, isID ? id : NULL);
+        if (result == kMultiplayerJoined) {
+            DebugStartJoinedGame();
+            return true;
+        }
+    } else
+        return false;
+    printf("MM_DEBUG_NET: couldn't %s online\n", strncmp(net, "host", 4) == 0 ? "host" : "join");
+    return true;
+}
+
 /// Testing aid: MM_DEBUG_AUTOSTART=<n> starts standard mansion n (Normal) from the title screen.
 void DebugAutoStart(void)
 {
@@ -985,15 +1205,18 @@ void DebugAutoStart(void)
     unsigned char mansionName[256] = { 0 };
     short n;
 
+    DebugUseProfile();
+    if (getenv("MM_DEBUG_FRIENDS") != NULL) {   // testing aid: open the Friends screen at once
+        DoFriendsScreen();
+        return;
+    }
+    if (DebugOnlineStart())
+        return;
+    if (autoStart == NULL && net != NULL && strncmp(net, "host-online:", 12) == 0)
+        autoStart = "0";
     if (net != NULL && strncmp(net, "join:", 5) == 0) {
-        if (MultiplayerConnect(kNetModeRelay, false, net + 5) == kMultiplayerJoined) {
-            if (NetContinuedSavePath() != NULL && NetMode() == kNetModeArcade)
-                SplitContinueSave(NetContinuedSavePath());
-            else if (NetContinuedSavePath() != NULL)
-                MultiplayerContinueSave(NetContinuedSavePath());
-            else
-                StartCustomMansion();
-        }
+        if (MultiplayerConnect(kNetModeRelay, false, net + 5) == kMultiplayerJoined)
+            DebugStartJoinedGame();
         return;
     }
     if (net != NULL && strncmp(net, "host:", 5) == 0 && getenv("MM_DEBUG_NET_CONTINUE") != NULL) {
@@ -1036,6 +1259,14 @@ void DebugAutoStart(void)
         }
         return;
     }
+    if (getenv("MM_DEBUG_CUSTOM") != NULL) {    // testing aid: start this custom mansion
+        ExitTitleScreen();
+        if (MMOpenCustomMansionNamed(getenv("MM_DEBUG_CUSTOM")) == 0)
+            StartCustomMansion();
+        else
+            printf("MM_DEBUG_CUSTOM: no custom mansion \"%s\"\n", getenv("MM_DEBUG_CUSTOM"));
+        return;
+    }
     if (autoStart == NULL)
         return;
     if (net != NULL && strncmp(net, "host:", 5) == 0 &&
@@ -1066,7 +1297,7 @@ void StartGameNoEditor(void)
 #endif
         const char *names = getenv("MM_DEBUG_PROFILES");    // "Ann,Bob": the players' profiles
         char profiles[kMaxPlayers][64];
-        int k;
+        int k, characters[kMaxPlayers] = { kCharacterJack, kCharacterClover, kCharacterEmber, kCharacterFrost };
 
         memset(profiles, 0, sizeof(profiles));
         for (k = 0; names != NULL && k < kMaxPlayers && *names; k++) {
@@ -1074,7 +1305,9 @@ void StartGameNoEditor(void)
             snprintf(profiles[k], sizeof(profiles[k]), "%.*s", (int)(len < 63 ? len : 63), names);
             names += len + (names[len] == ',');
         }
-        SetMultiplayerPlayers(n, getenv("MM_DEBUG_PROFILES") != NULL ? profiles : NULL, NULL, !relay);
+        if (getenv("MM_DEBUG_CHARACTER_2") != NULL)          // e.g. 4: player 2 is Henry (2 players only)
+            characters[1] = atoi(getenv("MM_DEBUG_CHARACTER_2"));
+        SetMultiplayerPlayers(n, getenv("MM_DEBUG_PROFILES") != NULL ? profiles : NULL, characters, !relay);
         SetMultiplayerInputs(pads ? kPads : NULL);
         if (!relay) {
             SplitConfigure(strncmp(split, "race", 4) == 0 ? kSplitModeRace : kSplitModeCoop, n, pads ? kPads : NULL);
@@ -1090,6 +1323,7 @@ void StartGameNoEditor(void)
         SetUpTitleScreen();
     } else {
         gCurrentLevel = GEGetLevelNumber(levelResID, 1, 200);
+        MansionPicturesGameStarted(gCurrentLevel);
         ResetKeys();
         StartGame(levelResID, gCurrentLevel, true);
     }
@@ -1169,6 +1403,7 @@ void SetUpNewGame(void)
     SetStartingNumLives();
     gScore = 0;
     gOldScore = 0;
+    LeaderboardNewGame();
     gGameOver = false;
     gEndGame = false;
     gDemoMode = false;
@@ -1212,10 +1447,158 @@ void RunAnimation(void)
     UpdateMenuBar();
 }
 
+/*  Testing aid: MM_DEBUG_TOUR=<n> takes the hero to a neighbouring room every n game frames,
+    wandering the whole mansion (with random keys, a quick test of every room's set-up). The way
+    is picked from the frame counter, so in a game on several computers (where each sets it) every
+    computer goes the same way at the same frame. Arcade Split Screen on several computers: each
+    computer's own player tours by themselves (not on one computer's split screen). */
+static void DebugTourStep(void)
+{
+    static long every = -1;
+    static const short dRow[] = { 0, 0, -1, 1 }, dCol[] = { -1, 1, 0, 0 };
+    short row, col, newLevel, newResID;
+    unsigned long pick;
+    int i, d;
+
+    if (every < 0) {
+        const char *tour = getenv("MM_DEBUG_TOUR"), *find = getenv("MM_DEBUG_FIND_SPRITE");
+        every = tour != NULL ? atol(tour) : 0;
+        if (find != NULL) {     // testing aid: which rooms have that kind of sprite (194: save statue)
+            short level, resID, type = (short)atoi(find);
+            for (level = 0; level < 32000; level++) {
+                unsigned char *dataP;
+                long count, n;
+                resID = GEGetLevelResID(level, 1, 200);
+                if (!Resource1Exists("SPRT", resID))
+                    continue;
+                dataP = (unsigned char *)MMGetResource("SPRT", resID, GetSPRTResourceSize(resID) + 4);
+                if (dataP == NULL)
+                    continue;
+                count = (long)MMReadBE32(dataP);
+                for (n = 0; n < count; n++)
+                    if ((short)MMReadBE16(dataP + 4 + n * 0x16) == type)
+                        printf("Find: sprite %d in room %d (level %d) at %d,%d\n", type, resID, level,
+                               (short)MMReadBE16(dataP + 4 + n * 0x16 + 4), (short)MMReadBE16(dataP + 4 + n * 0x16 + 2));
+                free(dataP);
+            }
+        }
+    }
+    if (every <= 0 || gNumFrames % every != 0 || (SplitScreenActive() && !NetArcadeActive()) || GetHeroSprite() == NULL ||
+        HERO(GetHeroSprite())->isDead || HERO(GetHeroSprite())->platformP != NULL ||
+        GetHeroSprite()->parentSpriteLayerP != gHeroSpriteLayerP || gGameOver || gEndGame || gBeatTheMansion)
+        return;         // (never off a platform: as leaving a room by walking, MoveProcSupport.c)
+    pick = (unsigned long)(gNumFrames / every) * 2654435761u;
+    for (i = 0; i < 4; i++) {
+        d = (int)((pick >> 7) + (unsigned long)i) % 4;
+        GEGetRowAndColFromLevelNumber(gCurrentLevel, &row, &col, 200);
+        newLevel = GEGetLevelNumberFromRowAndCol((short)(row + dRow[d]), (short)(col + dCol[d]), 200);
+        newResID = GEGetLevelResID(newLevel, 1, 200);
+        if (row + dRow[d] < 0 || col + dCol[d] < 0 || !Resource1Exists("TMAP", newResID))
+            continue;
+        printf("Tour: frame %ld, room %d -> %d\n", (long)gNumFrames, gCurrentLevel, newLevel);
+        gLastLevelExited = gCurrentLevel;
+        LoadLevel(newLevel, false);
+        SetUpLevelForPlaying();
+        DrawLevel();
+        SaveStartingPosition(GetHeroSprite());
+        return;
+    }
+}
+
 /*  One step of gameplay: move and draw everything, check collisions, update score,
     lives and the FPS monitor (which turns on frame skipping or drops glows and shadows
     on slow machines), then handle game over / end of mansion. */
+/*  A game on several computers: the map and pausing wait until the frame being played is over.
+    (Inside a frame, a room change fades and reads keys meanwhile; opening the map there would
+    change this computer's game halfway through the frame.) */
+static Boolean gInAnimationCore = false, gMapWanted = false, gPauseWanted = false;
+
+/// A game on several computers, in the middle of playing a frame.
+Boolean InSharedGameFrame(void)
+{
+    return gInAnimationCore && NetGameActive();
+}
+
+Boolean MapOrPauseMustWait(Boolean pause)
+{
+    if (!NetGameActive() || !gInAnimationCore)
+        return false;
+    if (pause)
+        gPauseWanted = true;
+    else
+        gMapWanted = true;
+    return true;
+}
+
+static void RunAnimationCoreInFrame(void);
+
 void RunAnimationCore(void)
+{
+    MapNoteSharedRoom();                // several computers: the room's picture for the map
+    MansionPicturesBetweenFrames();     // pictures for the mansion chooser
+    if (gMapWanted || gPauseWanted) {       // (asked for during the last frame)
+        Boolean map = gMapWanted, pause = gPauseWanted;
+        gMapWanted = gPauseWanted = false;
+        if (map && gCurrentGameMode == kPlayingGameMode && !gGameIsPaused) {
+            SetUpInGameMapScreen();
+            return;
+        }
+        if (pause && !gGameIsPaused) {
+            TogglePause();
+            return;
+        }
+    }
+    gInAnimationCore = true;
+    if (getenv("MM_DEBUG_FRAMETIME") == NULL) {
+        RunAnimationCoreInFrame();
+    } else {        // testing aid: how long each room's frames take (the slowest rooms, now and then)
+        static struct { short level; Uint32 frames; double total, worst; } rooms[512];
+        static int numRooms = 0;
+        static Uint32 reported = 0;
+        Uint64 start = SDL_GetPerformanceCounter();
+        short level = gCurrentLevel;
+        double ms;
+        int i;
+        RunAnimationCoreInFrame();
+        ms = (double)(SDL_GetPerformanceCounter() - start) * 1000.0 / (double)SDL_GetPerformanceFrequency();
+        if (gSpriteWorldP != NULL && gSpriteWorldP->frameHasOccurred) {
+            for (i = 0; i < numRooms && rooms[i].level != level; i++)
+                ;
+            if (i == numRooms && numRooms < 512) {
+                rooms[numRooms].level = level;
+                rooms[numRooms].frames = 0;
+                rooms[numRooms].total = rooms[numRooms].worst = 0;
+                numRooms++;
+            }
+            if (i < numRooms) {
+                rooms[i].frames++;
+                rooms[i].total += ms;
+                if (ms > rooms[i].worst && rooms[i].frames > 3)     // (not the room's first frames: loading)
+                    rooms[i].worst = ms;
+            }
+        }
+        if (SDL_GetTicks() - reported > 30000) {
+            int order[512], j, k;
+            reported = SDL_GetTicks();
+            for (i = 0; i < numRooms; i++)
+                order[i] = i;
+            for (i = 0; i < numRooms; i++)          // slowest average first
+                for (j = i + 1; j < numRooms; j++)
+                    if (rooms[order[j]].total / rooms[order[j]].frames > rooms[order[i]].total / rooms[order[i]].frames) {
+                        k = order[i]; order[i] = order[j]; order[j] = k;
+                    }
+            printf("Frame times (%d rooms), slowest:\n", numRooms);
+            for (i = 0; i < numRooms && i < 8; i++)
+                printf("  room %d: %.2f ms average, %.2f ms worst, %u frames\n", rooms[order[i]].level,
+                       rooms[order[i]].total / rooms[order[i]].frames, rooms[order[i]].worst,
+                       (unsigned)rooms[order[i]].frames);
+            fflush(stdout);
+        }
+    }
+    gInAnimationCore = false;
+}
+
+static void RunAnimationCoreInFrame(void)
 {
     static long fpsAccum = 1;
     static Boolean skippedFPSValue = false;
@@ -1236,9 +1619,10 @@ void RunAnimationCore(void)
     SWProcessSpriteWorld(gSpriteWorldP);
     SWAnimateSpriteWorld(gSpriteWorldP);
 
-    if (gSpriteWorldP->frameHasOccurred) {
-        if (gSpriteWorldP->tileChangeProc != TileChangeProc)
-            SWSetTileChangeProc(gSpriteWorldP, TileChangeProc);
+    if (gSpriteWorldP->frameHasOccurred && gSpriteWorldP->tileChangeProc != TileChangeProc)
+        SWSetTileChangeProc(gSpriteWorldP, TileChangeProc);
+        // (two computers: only the frames every computer plays move play on)
+    if (SWGameFrameOccurred(gSpriteWorldP)) {
         if (gDoFrameSkipping) {
             gNumFrames++;
             AnimateOneFrame(gSpriteWorldP);
@@ -1271,7 +1655,7 @@ void RunAnimationCore(void)
     }
     MM_FATAL_IF(SWStickyError());
 
-    if (gSpriteWorldP->frameHasOccurred) {
+    if (SWGameFrameOccurred(gSpriteWorldP)) {
             // An extra life every 1000 points.
         while ((gScore / 1000) * 1000 != (gOldScore / 1000) * 1000 && (gOldScore / 1000) * 1000 <= (gScore / 1000) * 1000) {
             MMPlaySound(0x23, 9, 1);
@@ -1320,6 +1704,7 @@ void RunAnimationCore(void)
             RestartLevel();
             gRestartLevel = false;
         }
+        DebugTourStep();
     }
 
     if (SplitScreenActive() && SplitTakeGameEnd())
@@ -1512,6 +1897,8 @@ void TileChangeProc(SpriteWorldPtr w)
         NetFrameBegin();                // two computers: send or take this frame's keys
     if (IsMoviePlaying())
         GetKeyEventsFromMovie();
+    if (gRunningFrameCount == 0 && NetGameActive())    // (a new game: the same on every computer)
+        conveyorDelay = lavaAnimDelay = lavaFlowDelay = 0;
     if (gCurrentGameMode == kPlayingGameMode || gCurrentGameMode == kReadingSignMode)
         gRunningFrameCount++;
     if (gLayersArePausedForSaveAnim)
@@ -1866,14 +2253,28 @@ void EnemyShadowDrawProc(SpritePtr srcSpriteP, FramePtr curFrameP, float horizLo
 // ---------------------------------------------------------------------------
 // Pausing
 
+static Boolean CanPauseSharedGame(void);
+
 void TogglePause(void)
 {
+    if (!gGameIsPaused && !CanPauseSharedGame())
+        return;
+    if (!gGameIsPaused && MapOrPauseMustWait(true))
+        return;
     if (gCurrentGameMode == kReadingSignMode)
         CleanUpAfterSign();
     if (!gGameIsPaused)
         PauseGame();
     else
         ResumeGame();
+}
+
+/*  Two computers playing one game (relay co-op): only the player with the turn pauses it (the
+    others wait meanwhile), and not with a sign open: closing it here alone would leave this
+    computer's game different from the others'. */
+static Boolean CanPauseSharedGame(void)
+{
+    return !NetGameActive() || (!NetIsFollower() && gCurrentGameMode != kReadingSignMode);
 }
 
 /*  Pauses: dims the screen and, during play, shows the pause menu (resume, suspend,
@@ -1883,8 +2284,9 @@ void PauseGame(void)
     char text[255];
     SpritePtr dimP, pausedP, spriteP;
     short i, x, bottom, left;
+    NetSetStatus(kStatusPaused);           // (several computers: the others are told)
 
-    if (gEditorIsRunning || gDialogBoxIsOpen || gGameIsPaused)
+    if (gEditorIsRunning || gDialogBoxIsOpen || gGameIsPaused || !CanPauseSharedGame())
         return;
     if (gCurrentGameMode == kReadingSignMode)
         CleanUpAfterSign();
@@ -1963,6 +2365,7 @@ void PauseGame(void)
 
 void ResumeGame(void)
 {
+    NetSetStatus(kStatusPlaying);
     if (!gGameIsPaused)
         return;
     ExitPausedMode();
@@ -2001,6 +2404,8 @@ void HandlePausedScreenCallback(void)
     short index;
 
     KeepMusicPlaying();
+    if (NetIsConnected())
+        NetPump();              // (the others go on talking: chat, someone leaving)
     SWProcessSpriteWorld(gSpriteWorldP);
     SWAnimateSpriteWorld(gSpriteWorldP);
     if (!gSpriteWorldP->frameHasOccurred)

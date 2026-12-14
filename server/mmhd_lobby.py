@@ -6,15 +6,29 @@ and carries their game between them.
 Both computers connect *out* to this server (so it works behind home routers with no port
 forwarding). A connection starts in lobby mode, one JSON object per line:
 
-    -> {"op": "hello", "proto": 1, "id": "ABCD-EFGH-JKLM", "name": "Ann"}
+    -> {"op": "hello", "proto": 1, "id": "ABCD-EFGH-JKLM", "name": "Ann", "machine": "7K2Q-X90B-MM4Z"}
     <- {"op": "welcome", "motd": "..."}
     <- {"op": "error", "msg": "..."}                 (banned, or through a VPN: then it hangs up)
 
     -> {"op": "list", "friends": ["WXYZ-...", ...]}
-    <- {"op": "games", "games": [...], "friends": [{"id", "name", "online", "code"}...]}
+    <- {"op": "games", "games": [...], "friends": [{"id", "name", "online", "code", "pv", "level",
+        "beaten"}...]}
+
+Players' pictures and cards (the welcome says "pictures": 1 when this lobby has them). A hello may
+carry "card": {"level": 7, "beaten": 3}; "pv" names the version of someone's picture ("" none):
+
+    -> {"op": "picture_set", "jpeg": "<base64>"}   (100x100, at most PICTURE_MAX_BYTES)
+    <- {"op": "picture_saved", "pv": "3f9a..."}  or  {"op": "picture_refused", "msg": "..."}
+    -> {"op": "picture_remove"}
+    -> {"op": "pictures_get", "ids": ["WXYZ-...", ...]}
+    <- {"op": "picture", "id": "WXYZ-...", "pv": "3f9a...", "jpeg": "<base64>"}   (one each; "pv": "" none)
 
     -> {"op": "host", "mode": 0, "public": true, "character": 0}
     <- {"op": "hosted", "code": "RAVEN-4821"}
+
+    -> {"op": "invite", "to": "WXYZ-...", "save": "Hint House"}   (the host: a player to ask in)
+    (the invited player's "games" then also has "invites": [{"code", "host", "host_id", "mode",
+     "save"}...], for as long as the game can be joined)
 
     -> {"op": "join", "code": "RAVEN-4821"}          (or "host_id": a friend's ID)
     <- {"op": "error", "msg": "..."}                 (no such game, game full...)
@@ -64,8 +78,10 @@ Run:  python3 mmhd_lobby.py [--port 47480] [--host 0.0.0.0] [--state DIR] [--adm
 
 import argparse
 import asyncio
+import base64
 import bisect
 import collections
+import hashlib
 import ipaddress
 import json
 import logging
@@ -78,7 +94,7 @@ import time
 import urllib.request
 
 PROTO = 1
-MAX_LINE = 8192
+MAX_LINE = 16384                    # (a player's picture is the longest line: a small JPEG in base64)
 MAX_CONNECTIONS_PER_IP = 16
 MAX_CONNECTIONS = 2000              # everyone at once (the service allows the open files for it)
 MAX_NEW_CONNECTIONS_PER_MINUTE = 40 # from one address
@@ -98,6 +114,16 @@ HISTORY_POINTS = 24 * 60            # (a day of them)
 BOOK_MAX_PLAYERS = 20000            # the player book forgets the longest-unseen past this
 BOOK_SAVE_SECONDS = 30
 MODE_NAMES = {0: "Co-op", 1: "Ghost Race", 2: "Arcade"}
+LEADERBOARD_KEEP = 50               # records kept per board (one mansion, difficulty and way of playing)
+LEADERBOARD_SHOWN = 10              # sent per board
+RECORDS_PER_ID_10MIN = 6            # a player can't send more than this...
+RECORDS_PER_IP_HOUR = 30            # ...nor one address
+RECORD_MODES = ("solo", "coop", "arcade", "race")
+MKEY_PATTERN = re.compile(r"^[0-9a-f]{16}$")
+PICTURE_MAX_BYTES = 9000            # a 100x100 JPEG (the game makes them about 4 kB)
+PICTURES_PER_ID_HOUR = 12           # changes of picture a player can make...
+PICTURES_PER_IP_HOUR = 40           # ...and from one address
+PICTURES_PER_REQUEST = 8            # pictures asked for in one message
 
 VPN_LISTS = [
     "https://raw.githubusercontent.com/X4BNet/lists_vpn/main/output/vpn/ipv4.txt",
@@ -107,6 +133,13 @@ VPN_LISTS_REFRESH_SECONDS = 24 * 60 * 60
 LOOKUP_URL = "http://ip-api.com/json/%s?fields=status,countryCode,proxy,hosting"
 LOOKUPS_PER_MINUTE = 40             # ip-api.com's free service allows 45
 LOOKUP_CACHE_SECONDS = 24 * 60 * 60
+ACCOUNTS_MAX = 200000               # computers remembered (the longest unseen are forgotten first)
+ACCOUNT_PROFILES_MAX = 24           # friend codes one computer can hold
+ACCOUNT_FORGOTTEN_DAYS = 365        # a computer unseen this long lets its friend codes go
+NEW_ACCOUNTS_PER_IP_HOUR = 10       # computers one address can introduce in an hour
+TAKEN_MESSAGE = ("This friend code belongs to another computer. Moved computers? In Players & Friends, "
+                 "under This computer's ID, use your old computer's ID.")
+UPDATE_MESSAGE = "This friend code is kept for the computer it was first used on: update the game to use it."
 VPN_MESSAGE = "Playing through a VPN or proxy isn't allowed on this server. Turn it off and try again."
 BANNED_MESSAGE = "You're banned from this server."
 
@@ -115,7 +148,9 @@ CODE_WORDS = [
     "BELFRY", "TORCH", "GABLE", "ATTIC", "CELLAR", "VAULT", "ORGAN", "COBWEB", "GOBLET", "TURRET",
 ]
 ID_PATTERN = re.compile(r"^[0-9A-Z]{4}-[0-9A-Z]{4}-[0-9A-Z]{4}$")
-MACHINE_PATTERN = re.compile(r"^[0-9A-Za-z_.:-]{1,64}$")
+# A hello's "machine": the computer's own random ID, the same for every profile on it. Only the
+# server's owner sees it (mmhd-admin); it's never sent to other players.
+MACHINE_PATTERN = re.compile(r"^[A-Za-z0-9_.:-]{1,64}$")
 
 log = logging.getLogger("mmhd-lobby")
 
@@ -136,6 +171,124 @@ def is_local_address(ip):
     if getattr(addr, "ipv4_mapped", None) is not None:
         addr = addr.ipv4_mapped
     return addr.is_private or addr.is_loopback or addr.is_link_local
+
+
+class Leaderboard:
+    """Online records (leaderboard.json in the state folder). A board is one mansion (by a hash
+    of its data, so a changed copy of a mansion has a board of its own), one difficulty and one
+    way of playing; it keeps the best LEADERBOARD_KEEP: highest score first, then fastest time.
+    The game only sends a record when nothing was changed or switched on (no cheats, no testing
+    aids, the mansion's data as shipped); here every value is checked and players are limited
+    in how many they send."""
+
+    def __init__(self, folder):
+        self.path = os.path.join(folder, "leaderboard.json")
+        self.boards = {}            # "mkey|difficulty|mode" -> {"mansion": name, "records": [...]}
+        self.sent_by_id = collections.defaultdict(collections.deque)
+        self.sent_by_ip = collections.defaultdict(collections.deque)
+        try:
+            with open(self.path, encoding="utf-8") as f:
+                data = json.load(f)
+            if isinstance(data, dict) and isinstance(data.get("boards"), dict):
+                self.boards = data["boards"]
+        except (OSError, ValueError):
+            pass
+
+    def save(self):
+        try:
+            with open(self.path + ".tmp", "w", encoding="utf-8") as f:
+                json.dump({"boards": self.boards}, f, separators=(",", ":"))
+            os.replace(self.path + ".tmp", self.path)
+        except OSError as e:
+            log.warning("couldn't save %s: %s", self.path, e)
+
+    @staticmethod
+    def _int(msg, key, low, high):
+        value = msg.get(key)
+        if isinstance(value, bool) or not isinstance(value, int) or not low <= value <= high:
+            raise ValueError(key)
+        return value
+
+    @staticmethod
+    def _limited(times, most, seconds, now):
+        while times and now - times[0] > seconds:
+            times.popleft()
+        return len(times) >= most
+
+    def add(self, client, msg):
+        """A finished game's record. Returns (place, or 0 if it didn't make the board; error)."""
+        now = time.time()
+        try:
+            mansion = clean_name(msg.get("mansion", ""))[:60]
+            mkey = str(msg.get("mkey", "")).lower()
+            mode = str(msg.get("mode", ""))
+            difficulty = self._int(msg, "difficulty", 0, 2)
+            score = self._int(msg, "score", 0, 9999999)
+            seconds = self._int(msg, "seconds", 5, 100 * 60 * 60)
+            secrets = self._int(msg, "secrets", 0, 100)
+            players = msg.get("players")
+            if not MKEY_PATTERN.match(mkey) or mode not in RECORD_MODES or not mansion:
+                raise ValueError("mansion")
+            if not isinstance(players, list) or not 1 <= len(players) <= MAX_PLAYERS:
+                raise ValueError("players")
+            players = [clean_name(p) for p in players]
+            if (mode == "solo") != (len(players) == 1):
+                raise ValueError("players")
+        except ValueError as e:
+            return 0, "That record doesn't look right (%s)." % e
+        if self._limited(self.sent_by_id[client.id], RECORDS_PER_ID_10MIN, 600, now) or \
+                self._limited(self.sent_by_ip[client.ip], RECORDS_PER_IP_HOUR, 3600, now):
+            return 0, "Too many records sent; try again later."
+        self.sent_by_id[client.id].append(now)
+        self.sent_by_ip[client.ip].append(now)
+        key = "%s|%d|%s" % (mkey, difficulty, mode)
+        board = self.boards.setdefault(key, {"mansion": mansion, "records": []})
+        record = {"players": players, "score": score, "seconds": seconds, "secrets": secrets,
+                  "id": client.id, "when": int(now)}
+        records = board["records"]
+        records.append(record)
+        records.sort(key=lambda r: (-r["score"], r["seconds"], r["when"]))
+        del records[LEADERBOARD_KEEP:]
+        place = records.index(record) + 1 if record in records else 0
+        self.save()
+        log.info("record: %s (%s) %s %s d%d score %d time %ds secrets %d%% -> place %d", " & ".join(players),
+                 client.id, mansion, mode, difficulty, score, seconds, secrets, place)
+        return place, None
+
+    def top(self, mkey, mansion=None, difficulty=None):
+        """One mansion's boards (one difficulty, or all): their best records, players' IDs left
+        out. Asked by the key of the mansion's data; without one, or with one nobody has sent
+        records for, by name: the key most records were sent with (the mansion as shipped)."""
+        mkey = str(mkey or "").lower()
+        if not any(k.startswith(mkey + "|") for k in self.boards) and mansion:
+            name = clean_name(mansion)[:60].lower()
+            counts = collections.Counter()
+            for key, board in self.boards.items():
+                if board.get("mansion", "").lower() == name:
+                    counts[key.split("|")[0]] += len(board["records"])
+            mkey = counts.most_common(1)[0][0] if counts else ""
+        if not MKEY_PATTERN.match(mkey):
+            return "", []
+        boards = []
+        for key, board in sorted(self.boards.items()):
+            k, d, mode = key.split("|")
+            if k != mkey or (difficulty is not None and int(d) != difficulty):
+                continue
+            boards.append({"difficulty": int(d), "mode": mode, "mansion": board["mansion"],
+                           "records": [{x: r[x] for x in ("players", "score", "seconds", "secrets", "when")}
+                                       for r in board["records"][:LEADERBOARD_SHOWN]]})
+        return mkey, boards
+
+    def remove_id(self, ident):
+        """mmhd-admin: take a player's records off every board."""
+        removed = 0
+        for board in self.boards.values():
+            before = len(board["records"])
+            board["records"] = [r for r in board["records"] if r.get("id") != ident]
+            removed += before - len(board["records"])
+        if removed:
+            self.save()
+        return removed
 
 
 class Store:
@@ -173,9 +326,10 @@ class Store:
             log.warning("couldn't save %s: %s", path, e)
 
     @staticmethod
-    def find(entries, ip, ident):
+    def find(entries, ip, ident, machine=None):
         for entry in entries:
-            if (ip and entry.get("ip") == ip) or (ident and entry.get("id") == ident):
+            if (ip and entry.get("ip") == ip) or (ident and entry.get("id") == ident) or \
+                    (machine and entry.get("machine") == machine):
                 return entry
         return None
 
@@ -413,6 +567,7 @@ class Client:
         self.id = None
         self.name = "Player"
         self.country = ""
+        self.machine = ""           # the computer's ID from the hello ("" none)
         self.since = time.time()
         self.hosting = None         # the Game it's hosting, until it starts
         self.game = None            # the Game it plays in, once paired
@@ -420,7 +575,6 @@ class Client:
         self.messages = collections.deque()
         self.closed = False
         self.role = None            # "host" or "joiner" once paired
-        self.machine = ""           # the computer's ID, if the game sends one
         self.welcomed = False       # said hello and was let in
 
     def send(self, obj):
@@ -452,6 +606,7 @@ class Game:
         self.tickets = {}           # ticket -> (joiner, future) waiting for the host's connection
         self.started = False
         self.guests = []            # the guests let in: (id, name)
+        self.invited = {}           # player ID -> the saved game they're asked to continue ("" for a new one)
 
     def open_places(self):
         return MAX_PLAYERS - self.players - len(self.tickets)
@@ -470,6 +625,223 @@ class Game:
         }
 
 
+class Accounts:
+    """What the server remembers about each computer (accounts.json in the state folder), by the
+    computer's own random ID from the hello ("machine"; only the server's owner ever sees it):
+    when it was first and last seen, how often it came, and the profiles played on it. A friend
+    code (player ID) belongs to the first computer that used it, so nobody else can play as that
+    player, change their picture or send records under their name. A computer that gets a new ID
+    names its old one ("forget"), and that account is erased; one that moved can use its old
+    computer's ID. The server's owner can forget a computer (mmhd-admin), letting its codes go."""
+
+    def __init__(self, folder):
+        self.path = os.path.join(folder, "accounts.json")
+        self.accounts = {}          # machine -> {"first", "last", "visits", "ip", "country", "profiles": {id: name}}
+        self.owner = {}             # player ID -> machine
+        self.new_by_ip = collections.defaultdict(collections.deque)
+        self.dirty_since = None
+        try:
+            with open(self.path, encoding="utf-8") as f:
+                data = json.load(f)
+            if isinstance(data, dict):
+                for machine, a in data.items():
+                    if MACHINE_PATTERN.match(machine) and isinstance(a, dict) and isinstance(a.get("profiles"), dict):
+                        a["profiles"] = {k: str(v)[:40] for k, v in a["profiles"].items() if ID_PATTERN.match(k)}
+                        self.accounts[machine] = a
+        except (OSError, ValueError):
+            pass
+        for machine, a in self.accounts.items():
+            for ident in a["profiles"]:
+                self.owner[ident] = machine
+
+    def save(self):
+        try:
+            with open(self.path + ".tmp", "w", encoding="utf-8") as f:
+                json.dump(self.accounts, f, separators=(",", ":"))
+            os.replace(self.path + ".tmp", self.path)
+            self.dirty_since = None
+        except OSError as e:
+            log.warning("couldn't save %s: %s", self.path, e)
+
+    def touched(self, now):
+        """Saves every minute or so while only times and counts change."""
+        if self.dirty_since is None:
+            self.dirty_since = now
+        elif now - self.dirty_since > 60:
+            self.save()
+
+    def forget(self, machine):
+        """Erases a computer's account (its friend codes are free again). True if there was one."""
+        a = self.accounts.pop(machine, None)
+        if a is None:
+            return False
+        for ident in a["profiles"]:
+            if self.owner.get(ident) == machine:
+                del self.owner[ident]
+        self.save()
+        log.info("account %s forgotten (%s)", machine, ", ".join(a["profiles"].values()) or "no profiles")
+        return True
+
+    def hello(self, client, forget):
+        """Notes the computer and its profile. Returns why it can't play (a message), or None."""
+        now = time.time()
+        if client.machine and isinstance(forget, str) and MACHINE_PATTERN.match(forget) and forget != client.machine:
+            self.forget(forget)
+        ident, machine = client.id, client.machine
+        holder = self.owner.get(ident) if ident else None
+        if holder is not None and holder != machine:
+            other = self.accounts.get(holder)
+            if other is not None and now - other.get("last", 0) < ACCOUNT_FORGOTTEN_DAYS * 86400:
+                return TAKEN_MESSAGE if machine else UPDATE_MESSAGE
+            if other is not None:           # (unseen for a year: the code is free)
+                other["profiles"].pop(ident, None)
+            del self.owner[ident]
+            holder = None
+        if not machine:
+            return None                     # (an older game: nothing to remember it by)
+        a = self.accounts.get(machine)
+        if a is None:
+            times = self.new_by_ip[client.ip]
+            while times and now - times[0] > 3600:
+                times.popleft()
+            if len(times) >= NEW_ACCOUNTS_PER_IP_HOUR:
+                return None                 # (plays, but isn't remembered)
+            times.append(now)
+            if len(self.accounts) >= ACCOUNTS_MAX:
+                self.forget(min(self.accounts, key=lambda m: self.accounts[m].get("last", 0)))
+            a = self.accounts[machine] = {"first": int(now), "last": int(now), "visits": 0, "profiles": {}}
+            self.dirty_since = 0            # (saved below)
+        a["last"] = int(now)
+        a["visits"] = a.get("visits", 0) + 1
+        a["ip"] = client.ip
+        a["country"] = client.country
+        if ident and (ident in a["profiles"] or len(a["profiles"]) < ACCOUNT_PROFILES_MAX):
+            if a["profiles"].get(ident) != client.name:
+                a["profiles"][ident] = client.name
+                self.dirty_since = 0
+            self.owner[ident] = machine
+        if self.dirty_since == 0:
+            self.save()
+        else:
+            self.touched(now)
+        return None
+
+    def rows(self):
+        out = []
+        for machine, a in self.accounts.items():
+            out.append({"machine": machine, "first": a.get("first", 0), "last": a.get("last", 0),
+                        "visits": a.get("visits", 0), "ip": a.get("ip", ""), "country": a.get("country", ""),
+                        "profiles": [{"id": k, "name": v} for k, v in a["profiles"].items()]})
+        out.sort(key=lambda r: -r["last"])
+        return out
+
+
+class Pictures:
+    """Players' pictures (state/pictures/<ID>.jpg) and their last cards (level, mansions beaten),
+    so friends see them even while they're offline."""
+
+    def __init__(self, folder):
+        self.folder = os.path.join(folder, "pictures")
+        self.path = os.path.join(folder, "pictures.json")
+        self.index = {}             # ID -> {"pv": "...", "card": {...}, "when": t}
+        self.set_by_id = collections.defaultdict(collections.deque)
+        self.set_by_ip = collections.defaultdict(collections.deque)
+        self.dirty = False
+        os.makedirs(self.folder, exist_ok=True)
+        try:
+            with open(self.path, encoding="utf-8") as f:
+                data = json.load(f)
+            if isinstance(data, dict):
+                self.index = {k: v for k, v in data.items() if ID_PATTERN.match(k) and isinstance(v, dict)}
+        except (OSError, ValueError):
+            pass
+
+    def save(self):
+        try:
+            with open(self.path + ".tmp", "w", encoding="utf-8") as f:
+                json.dump(self.index, f, separators=(",", ":"))
+            os.replace(self.path + ".tmp", self.path)
+            self.dirty = False
+        except OSError as e:
+            log.warning("couldn't save %s: %s", self.path, e)
+
+    def file(self, ident):
+        return os.path.join(self.folder, ident + ".jpg")
+
+    def pv(self, ident):
+        return self.index.get(ident, {}).get("pv", "")
+
+    def card(self, ident):
+        return self.index.get(ident, {}).get("card", {})
+
+    def note_card(self, ident, card):
+        if not isinstance(card, dict):
+            return
+        clean = {}
+        for key, high in (("level", 999), ("beaten", 100000)):
+            value = card.get(key)
+            if isinstance(value, int) and not isinstance(value, bool) and 0 <= value <= high:
+                clean[key] = value
+        entry = self.index.setdefault(ident, {})
+        if entry.get("card") != clean:
+            entry["card"] = clean
+            entry["when"] = int(time.time())
+            self.save()
+
+    def set(self, client, b64):
+        """A player's new picture. Returns (pv, error)."""
+        now = time.time()
+        try:
+            data = base64.b64decode(str(b64), validate=True)
+        except (ValueError, TypeError):
+            return None, "That picture didn't arrive whole."
+        if not 100 < len(data) <= PICTURE_MAX_BYTES or data[:3] != b"\xff\xd8\xff" or data[-2:] != b"\xff\xd9":
+            return None, "That isn't a picture the game made."
+        if Leaderboard._limited(self.set_by_id[client.id], PICTURES_PER_ID_HOUR, 3600, now) or \
+                Leaderboard._limited(self.set_by_ip[client.ip], PICTURES_PER_IP_HOUR, 3600, now):
+            return None, "Too many new pictures; try again later."
+        self.set_by_id[client.id].append(now)
+        self.set_by_ip[client.ip].append(now)
+        pv = hashlib.sha1(data).hexdigest()[:10]
+        try:
+            with open(self.file(client.id) + ".tmp", "wb") as f:
+                f.write(data)
+            os.replace(self.file(client.id) + ".tmp", self.file(client.id))
+        except OSError as e:
+            log.warning("couldn't save a picture: %s", e)
+            return None, "The server couldn't keep it; try again later."
+        entry = self.index.setdefault(client.id, {})
+        entry["pv"] = pv
+        entry["when"] = int(now)
+        self.save()
+        log.info("picture: %s (%s) has a new one (%d bytes)", client.name, client.id, len(data))
+        return pv, None
+
+    def remove(self, ident):
+        entry = self.index.get(ident)
+        if entry is None or not entry.get("pv"):
+            return False
+        entry["pv"] = ""
+        try:
+            os.remove(self.file(ident))
+        except OSError:
+            pass
+        self.save()
+        return True
+
+    def get(self, ident):
+        """(pv, base64) of a player's picture; ("", "") when they have none."""
+        pv = self.pv(ident)
+        if not pv:
+            return "", ""
+        try:
+            with open(self.file(ident), "rb") as f:
+                return pv, base64.b64encode(f.read()).decode("ascii")
+        except OSError:
+            return "", ""
+
+
+
 class Lobby:
     def __init__(self, motd="", state="."):
         self.games = {}             # code -> Game, while it can be joined
@@ -485,6 +857,9 @@ class Lobby:
         self.turned_away = collections.deque(maxlen=RECENT_TURNED_AWAY)
         self.motd = motd
         self.store = Store(state)
+        self.leaderboard = Leaderboard(state)
+        self.pictures = Pictures(state)
+        self.accounts = Accounts(state)
         self.vpn = VpnCheck(state)
         self.book = PlayerBook(state)
         self.events = collections.deque(maxlen=EVENTS_KEPT)
@@ -512,7 +887,8 @@ class Lobby:
 
     def note_turned_away(self, client, why):
         self.turned_away.append({"when": int(time.time()), "ip": client.ip, "id": client.id or "",
-                                 "name": client.name, "country": client.country, "why": why})
+                                 "name": client.name, "country": client.country, "machine": client.machine,
+                                 "why": why})
         log.info("turned away %s (%s, %s): %s", client.name, client.id or "no ID", client.ip, why)
         self.event("refused", "was turned away: %s" % why, client.id, client.name)
 
@@ -529,9 +905,10 @@ class Lobby:
 
     async def check_player(self, client):
         """Why this player can't play here (a message for them), or None."""
-        if Store.find(self.store.bans, client.ip, client.id) is not None:
-            self.note_turned_away(client, "banned (player ID)" if Store.find(self.store.bans, client.ip, None) is None
-                                  else "banned (address)")
+        if Store.find(self.store.bans, client.ip, client.id, client.machine) is not None:
+            self.note_turned_away(client, "banned (address)" if Store.find(self.store.bans, client.ip, None) is not None
+                                  else "banned (player ID)" if Store.find(self.store.bans, None, client.id) is not None
+                                  else "banned (computer)")
             return BANNED_MESSAGE
         if is_local_address(client.ip):
             return None
@@ -677,13 +1054,19 @@ class Lobby:
                 ident = str(msg.get("id", "")).upper()
                 client.id = ident if ID_PATTERN.match(ident) else None
                 client.name = clean_name(msg.get("name", "Player"))
-                machine = str(msg.get("machine", ""))
-                client.machine = machine if MACHINE_PATTERN.match(machine) else ""
+                machine = msg.get("machine", "")
+                client.machine = machine if isinstance(machine, str) and MACHINE_PATTERN.match(machine) else ""
                 refusal = await self.check_player(client)
+                if refusal is None:
+                    refusal = self.accounts.hello(client, msg.get("forget"))
+                    if refusal is not None:
+                        self.note_turned_away(client, "friend code of another computer")
                 if refusal is not None:
                     client.send({"op": "error", "msg": refusal})
                     return None
-                client.send({"op": "welcome", "motd": self.motd})
+                if client.id is not None:
+                    self.pictures.note_card(client.id, msg.get("card"))
+                client.send({"op": "welcome", "motd": self.motd, "pictures": 1})
                 if client.id is not None and not client.welcomed:
                     client.welcomed = True
                     self.book.seen(client)
@@ -691,6 +1074,36 @@ class Lobby:
                         self.event("arrived", "came online", client.id, client.name)
             elif op == "ping":
                 client.send({"op": "pong"})
+            elif op == "picture_set":
+                if client.id is None:
+                    client.send({"op": "error", "msg": "Say hello first."})
+                    continue
+                pv, why = self.pictures.set(client, msg.get("jpeg", ""))
+                client.send({"op": "picture_saved", "pv": pv} if why is None else
+                            {"op": "picture_refused", "msg": why})
+            elif op == "picture_remove":
+                if client.id is not None:
+                    self.pictures.remove(client.id)
+                    client.send({"op": "picture_saved", "pv": ""})
+            elif op == "pictures_get":
+                ids = msg.get("ids", [])
+                for ident in (ids if isinstance(ids, list) else [])[:PICTURES_PER_REQUEST]:
+                    ident = str(ident).upper()
+                    if ID_PATTERN.match(ident):
+                        pv, jpeg = self.pictures.get(ident)
+                        client.send({"op": "picture", "id": ident, "pv": pv, "jpeg": jpeg})
+            elif op == "record":
+                if client.id is None:
+                    client.send({"op": "error", "msg": "Say hello first."})
+                    continue
+                place, why = self.leaderboard.add(client, msg)
+                client.send({"op": "recorded", "place": place} if why is None else
+                            {"op": "record_refused", "msg": why})
+            elif op == "top":
+                difficulty = msg.get("difficulty")
+                difficulty = difficulty if isinstance(difficulty, int) and 0 <= difficulty <= 2 else None
+                mkey, boards = self.leaderboard.top(msg.get("mkey", ""), msg.get("mansion"), difficulty)
+                client.send({"op": "top", "mkey": mkey, "boards": boards})
             elif op == "list":
                 friends = [str(f).upper() for f in msg.get("friends", [])][:200]
                 self.send_list(client, set(friends))
@@ -730,6 +1143,13 @@ class Lobby:
                         self.book.game_started([client.id] + [g[0] for g in game.guests])
                     client.hosting = None
                 client.send({"op": "cancelled" if op == "cancel" else "started"})
+            elif op == "invite":
+                    # the host asks someone in (a friend, or a team save's other players)
+                to = str(msg.get("to", "")).upper()
+                if client.hosting is not None and ID_PATTERN.match(to) and to != client.id and \
+                        len(client.hosting.invited) < 16:
+                    client.hosting.invited[to] = clean_name(msg.get("save", ""))[:40] if msg.get("save") else ""
+                    log.info("%s invites %s to %s", client.name, to, client.hosting.code)
             elif op == "join":
                 if client.id is None:
                     client.send({"op": "error", "msg": "Say hello first."})
@@ -816,8 +1236,17 @@ class Lobby:
                 "online": c is not None,
                 "code": c.hosting.code if c is not None and c.hosting is not None and c.hosting.open_places() > 0
                 else "",
+                "pv": self.pictures.pv(fid),
+                "level": self.pictures.card(fid).get("level", 0),
+                "beaten": self.pictures.card(fid).get("beaten", 0),
             })
-        client.send({"op": "games", "games": games[:50], "friends": status})
+        invites = []
+        if client.id:
+            for game in self.games.values():
+                if client.id in game.invited and game.open_places() > 0 and game.host is not client:
+                    invites.append({"code": game.code, "host": game.host.name, "host_id": game.host.id,
+                                    "mode": game.mode, "save": game.invited[client.id]})
+        client.send({"op": "games", "games": games[:50], "friends": status, "invites": invites[:4]})
 
     async def relay(self, a, b):
         """Both sides of a game: bytes one way and the other until either hangs up. Each side's
@@ -898,8 +1327,9 @@ class Lobby:
             row = rows.get(c.id)
             if row is None:
                 row = rows[c.id] = {"id": c.id, "name": c.name, "ip": c.ip, "country": c.country,
-                                    "since": c.since, "doing": "in the lobby", "rank": 0}
+                                    "machine": c.machine, "since": c.since, "doing": "in the lobby", "rank": 0}
             row["since"] = min(row["since"], c.since)
+            row["machine"] = row["machine"] or c.machine
             row["country"] = row["country"] or c.country
             if c.hosting is not None and row["rank"] < 2:
                 row["doing"], row["rank"] = "hosting %s, %d of %d in" % (
@@ -913,11 +1343,11 @@ class Lobby:
             r["since"] = int(r["since"])
         return out
 
-    def disconnect(self, ident=None, ip=None):
-        """Hangs up on every connection of that player (by ID, or by address). Returns how many."""
+    def disconnect(self, ident=None, ip=None, machine=None):
+        """Hangs up on every connection of that player (by ID, address or computer). Returns how many."""
         n = 0
         for c in list(self.everyone):
-            if (ident and c.id == ident) or (ip and c.ip == ip):
+            if (ident and c.id == ident) or (ip and c.ip == ip) or (machine and c.machine == machine):
                 if not c.closed:
                     n += 1
                 c.close()
@@ -925,6 +1355,23 @@ class Lobby:
 
     def admin(self, req):
         op = req.get("op")
+        if op == "unpicture":
+            ident = str(req.get("id", "")).upper()
+            return {"ok": True, "removed": self.pictures.remove(ident)}
+        if op == "unrecord":
+            ident = str(req.get("id", "")).upper()
+            return {"ok": True, "removed": self.leaderboard.remove_id(ident)}
+        if op == "accounts":
+            rows = self.accounts.rows()
+            limit = req.get("limit")
+            return {"ok": True, "total": len(rows),
+                    "accounts": rows[:limit] if isinstance(limit, int) and limit > 0 else rows}
+        if op == "forget":
+            machine = str(req.get("machine", ""))
+            if self.accounts.forget(machine):
+                log.info("admin: forgot computer %s", machine)
+                return {"ok": True, "msg": "Forgot that computer: its friend codes are free again."}
+            return {"ok": True, "msg": "No such computer."}
         if op == "status":
             return {"ok": True, "players": self.players(), "bans": self.store.bans, "allowed": self.store.allowed,
                     "turned_away": list(self.turned_away)[::-1], "settings": self.store.settings,
@@ -934,6 +1381,7 @@ class Lobby:
                     "lookup_failures": self.vpn.lookup_failures}
         ident = str(req.get("id") or "").upper() or None
         ip = str(req.get("ip") or "") or None
+        machine = str(req.get("machine") or "") or None
         name = clean_name(req.get("name") or ident or ip or "")
         if op == "disconnect":
             n = self.disconnect(ident, None if ident else ip)
@@ -941,20 +1389,21 @@ class Lobby:
             self.event("admin", "was disconnected by the server's owner", ident, name)
             return {"ok": True, "msg": "Disconnected %s." % name if n else "%s wasn't connected." % name}
         if op == "ban":
-            if not ident and not ip:
+            if not ident and not ip and not machine:
                 return {"ok": False, "msg": "Nothing to ban."}
-            if Store.find(self.store.bans, ip, ident) is None:
-                self.store.bans.append({"ip": ip or "", "id": ident or "", "name": name, "when": int(time.time()),
-                                        "reason": str(req.get("reason", ""))[:100]})
+            if Store.find(self.store.bans, ip, ident, machine) is None:
+                self.store.bans.append({"ip": ip or "", "id": ident or "", "machine": machine or "", "name": name,
+                                        "when": int(time.time()), "reason": str(req.get("reason", ""))[:100]})
                 self.store.allowed = [a for a in self.store.allowed if Store.find([a], ip, ident) is None]
                 self.store.save()
-            self.disconnect(ident, ip)
-            log.info("admin: banned %s (%s, %s)", name, ident, ip)
+            self.disconnect(ident, ip, machine)
+            log.info("admin: banned %s (%s, %s, %s)", name, ident, ip, machine)
             self.event("admin", "was banned", ident, name)
             return {"ok": True, "msg": "Banned %s." % name}
         if op == "unban":
             before = len(self.store.bans)
-            self.store.bans = [b for b in self.store.bans if Store.find([b], ip, ident) is None]
+            self.store.bans = [b for b in self.store.bans      # (an ID may name a computer too)
+                               if Store.find([b], ip, ident, machine or ident) is None]
             self.store.save()
             log.info("admin: unbanned %s", name)
             self.event("admin", "was unbanned", ident, name)
@@ -978,7 +1427,7 @@ class Lobby:
             p["note"] = "".join(ch for ch in str(req.get("note", "")) if ch.isprintable() or ch == "\n")[:500]
             self.book.dirty = True
             return {"ok": True, "msg": "Note saved."}
-        if op == "forget":
+        if op == "forget_player":
             if self.book.players.pop(ident or "", None) is None:
                 return {"ok": False, "msg": "No such player."}
             self.book.dirty = True
@@ -1043,9 +1492,21 @@ class Lobby:
         status["events"] = list(self.events)[::-1]
         status["history"] = list(self.history)
         status["now"] = int(time.time())
+        status["accounts"] = self.accounts.rows()[:2000]
+        ids = set(self.book.players) | {c.id for c in self.everyone if c.id}
+        status["pictures"] = {i: self.pictures.pv(i) for i in ids if self.pictures.pv(i)}
+        status["cards"] = {i: self.pictures.card(i) for i in ids if self.pictures.card(i)}
+        boards = []
+        for key, board in self.leaderboard.boards.items():
+            mkey, difficulty, mode = key.split("|")
+            boards.append({"key": key, "mansion": board.get("mansion", ""), "difficulty": int(difficulty),
+                           "mode": mode, "count": len(board["records"]), "records": board["records"][:5]})
+        boards.sort(key=lambda b: -max([r.get("when", 0) for r in b["records"]] or [0]))
+        status["boards"] = boards[:60]
         return status
 
-    WEB_OPS = ("disconnect", "ban", "unban", "allow", "unallow", "set", "note", "forget")
+    WEB_OPS = ("disconnect", "ban", "unban", "allow", "unallow", "set", "note", "forget_player",
+               "forget", "unpicture", "unrecord")
 
     async def web_handle(self, reader, writer):
         """One request per connection. Only for pages asked for as localhost (so a web page
@@ -1089,7 +1550,14 @@ class Lobby:
                             "server yet. Run the <b>Update Midnight Mansion Server</b> shortcut once more.")
                 answer("200 OK", "text/html; charset=utf-8", page,
                        "Content-Security-Policy: default-src 'none'; script-src 'unsafe-inline'; "
-                       "style-src 'unsafe-inline'; img-src data:; connect-src 'self'\r\n")
+                       "style-src 'unsafe-inline'; img-src 'self' data:; connect-src 'self'\r\n")
+            elif method == "GET" and path.startswith("/api/picture/"):
+                ident = path[len("/api/picture/"):].upper()
+                pv, jpeg = self.pictures.get(ident) if ID_PATTERN.match(ident) else ("", "")
+                if jpeg:
+                    answer("200 OK", "image/jpeg", base64.b64decode(jpeg))
+                else:
+                    answer("404 Not Found", "text/plain", "No picture")
             elif method == "GET" and path == "/api/dashboard":
                 answer("200 OK", "application/json", json.dumps(self.dashboard(), separators=(",", ":")))
             elif method == "POST" and path == "/api/admin":

@@ -47,6 +47,7 @@
 #define kCommandBufferSize  (1024 * 1024)   // ours: the second half of it
 #define kVertexRingSize     (4 * 1024 * 1024)
 #define kLabelIndex         255
+#define kFrameLabelIndex    254     ///< with MM_PS3_PIPELINE: the last frame the RSX has finished
 #define kMaxModelview       32
 #define kMaxProjection      4
 #define kMaxTextures        4096
@@ -119,9 +120,14 @@ static ArenaBlock       gArenaFree[kMaxArenaBlocks];    // free blocks, by addre
 static int              gArenaFreeCount;
 static u32              gTextureBytes, gTargetBytes;
 
-// vertex ring
+// vertex ring (with MM_PS3_PIPELINE: two halves, one for each of the last two frames)
 static Vertex          *gRing;
 static u32              gRingOffset;
+static Vertex          *gRingHalf[2];
+static u32              gRingHalfOffset[2];
+static int              gRingSide;
+static int              gPipeline;          ///< the PPU makes the next frame while the RSX draws this one
+static u32              gFramesQueued;
 static u32              gRingCount;         // vertices used this frame
 static u32              gRingCapacity;
 
@@ -284,6 +290,17 @@ void PS3GLPrintTrace(FILE *f)
     }
 }
 
+static unsigned long long Micros(void)
+{
+    struct timeval tv;
+    gettimeofday(&tv, NULL);
+    return (unsigned long long)tv.tv_sec * 1000000ULL + (unsigned long long)tv.tv_usec;
+}
+
+    // where the frames' time goes, for the log (PS3GLTakeTimes)
+static unsigned long long gTimeGame, gTimeSwap, gTimeStalls, gSwapEnded;
+static unsigned gStalls, gTimedFrames, gDraws, gDrawsCounted;
+
 unsigned PS3GLNow(void)
 {
     struct timeval tv;
@@ -295,6 +312,7 @@ static void WaitIdle(void)
 {
     int waited = 0;
     volatile const char *was = gPS3GLDoing;
+    unsigned long long began = Micros();
 
     ROOM();
     gPS3GLDoing = "waiting for the RSX to finish";
@@ -308,6 +326,8 @@ static void WaitIdle(void)
     }
     gLabelValue++;
     gPS3GLDoing = was;
+    gTimeStalls += Micros() - began;
+    gStalls++;
 }
 
 /// Makes the RSX finish drawing before it goes on (before reading what it drew as a texture).
@@ -320,10 +340,11 @@ static void RenderBarrier(void)
     gTextureCacheDirty = 1;
 }
 
-/// Before the PPU changes a texture: if the RSX may still read it this frame, let it finish.
+/// Before the PPU changes a texture: if the RSX may still read it (this frame, or the last one
+/// while frames overlap), let it finish.
 static void WaitForTexture(Texture *t)
 {
-    if (t->usedInFrame == gFrame) {
+    if (t->usedInFrame == gFrame || (gPipeline && t->usedInFrame + 1 == gFrame)) {
         WaitIdle();
         gRingCount = gBatchStart = 0;
         gFrame++;
@@ -1170,6 +1191,7 @@ static void FlushBatch(void)
         rsxInvalidateVertexCache(gContext);
         rsxDrawVertexArray(gContext, GCM_TYPE_TRIANGLES, 0, count);
         gDrawsSinceTrace++;
+        gDraws++;
         if (gBoundFramebuffer != 0) {
             Texture *target = TextureFor(gFramebuffers[gBoundFramebuffer].texture);
             if (target != NULL)
@@ -1625,6 +1647,16 @@ int PS3GLInit(void)
     if (gRing == NULL)
         return -1;
     rsxAddressToOffset(gRing, &gRingOffset);
+    gPipeline = getenv("MM_PS3_PIPELINE") != NULL && atoi(getenv("MM_PS3_PIPELINE")) != 0;
+    if (gPipeline) {        // (testing: overlapping frames, each with half the ring)
+        gRingCapacity /= 2;
+        gRingHalf[0] = gRing;
+        gRingHalf[1] = gRing + gRingCapacity;
+        gRingHalfOffset[0] = gRingOffset;
+        gRingHalfOffset[1] = gRingOffset + gRingCapacity * sizeof(Vertex);
+        *(vu32 *)gcmGetLabelAddress(kFrameLabelIndex) = 0;
+        printf("PS3GL: frames overlap (MM_PS3_PIPELINE)\n");
+    }
     gArena = rsxMemalign(128, kTargetArenaSize);
     if (gArena != NULL) {
         gArenaFree[0].start = 0;
@@ -1714,9 +1746,13 @@ void PS3GLSetOverscan(float fraction)
 void PS3GLSwap(void)
 {
     Target t;
+    unsigned long long began = Micros(), stalls = gTimeStalls;
+    unsigned stallCount = gStalls;
 
     if (gContext == NULL)
         return;
+    if (gSwapEnded != 0)
+        gTimeGame += began - gSwapEnded;
     if (gFrame < 4 || gFrame % 3600 == 0)
         printf("PS3GL: frame %u, %u vertices, textures %u KB, render targets %u KB\n", gFrame, gRingCount,
                gTextureBytes / 1024, gTargetBytes / 1024);
@@ -1734,7 +1770,25 @@ void PS3GLSwap(void)
     gcmSetFlip(gContext, gCurBuffer);
     rsxFlushBuffer(gContext);
     gcmSetWaitFlip(gContext);
-    WaitIdle();                         // the frame is done: the vertex ring can start over
+    if (gPipeline) {
+            // the RSX says when it's done with this frame; the next one goes in the other half
+            // of the ring, once the frame before this one (which used it) is done
+        int waited = 0;
+        gPS3GLDoing = "waiting for the RSX to finish the last frame";
+        ROOM();
+        rsxSetWriteBackendLabel(gContext, kFrameLabelIndex, ++gFramesQueued);
+        rsxFlushBuffer(gContext);
+        while (*(vu32 *)gcmGetLabelAddress(kFrameLabelIndex) + 1 < gFramesQueued) {
+            usleep(20);
+            if (++waited == 100000)
+                printf("PS3GL: the RSX hasn't finished frame %u\n", gFramesQueued - 1);
+        }
+        gRingSide ^= 1;
+        gRing = gRingHalf[gRingSide];
+        gRingOffset = gRingHalfOffset[gRingSide];
+    } else {
+        WaitIdle();                     // the frame is done: the vertex ring can start over
+    }
     gRingCount = gBatchStart = 0;
     gFrame++;
     gCurBuffer ^= 1;
@@ -1746,4 +1800,31 @@ void PS3GLSwap(void)
     gPS3GLFrames++;
     gPS3GLLastSwap = PS3GLNow();
     gPS3GLDoing = "the game (between frames)";
+    gSwapEnded = Micros();
+    gTimeSwap += gSwapEnded - began;
+    gTimeStalls = stalls;           // (the swap's own wait counts as the swap's, not a stall)
+    gStalls = stallCount;
+    gTimedFrames++;
+    gDrawsCounted = gDraws;
+}
+
+/// Where the frames since the last call went, in milliseconds a frame: the game (its own work
+/// and sending the drawing, including waits in the middle of a frame), the swap (waiting for
+/// the RSX to finish and for the TV's next picture), those mid-frame waits, and draws a frame.
+int PS3GLTakeTimes(float *game, float *swap, float *stalls, float *stallsPerFrame, float *draws)
+{
+    unsigned n = gTimedFrames;
+
+    if (n == 0)
+        return 0;
+    *game = (float)gTimeGame / 1000.0f / (float)n;
+    *swap = (float)gTimeSwap / 1000.0f / (float)n;
+    *stalls = (float)gTimeStalls / 1000.0f / (float)n;
+    *stallsPerFrame = (float)gStalls / (float)n;
+    *draws = (float)gDrawsCounted / (float)n;
+    gTimeGame = gTimeSwap = gTimeStalls = 0;
+    gStalls = gTimedFrames = 0;
+    gDraws -= gDrawsCounted;
+    gDrawsCounted = 0;
+    return (int)n;
 }

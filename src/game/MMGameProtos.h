@@ -368,10 +368,13 @@ short MMDoEnterNameDialog(ConstStringPtr defaultName, StringPtr nameOut, Boolean
 int MMDoOpenGameDialog(const char *folder, char *pathOut, char *nameOut);
 Boolean MMDoSaveGameDialog(void);
 int MMDoOpenMansionDialog(void);
+int MMListCustomMansions(char (*names)[256], int max);
+int MMOpenCustomMansionNamed(const char *name);
 int MMDoOpenMovieDialog(void);
 
 // MMEvents.c
 Boolean HasMMEventCallback(void);
+MMEventCallbackPtr GetMMEventCallback(void);
 
 // MMMixer.c
 void MMMixerShareState(void (*share)(void *, size_t));
