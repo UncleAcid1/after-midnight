@@ -22,8 +22,10 @@ Done, newest first (commits on `claude/sweet-bell-85o86u`):
     with two players who came in about a second apart (`kSameKeeperMs`) the room changed hands
     every frame or two on the guest (187 changes in one minute), and each handover corrected the
     room back and forth. The first estimate now stays (`kResinceMs`).
-  - A player stepping out through a doorway and straight back in counted as new, so the room
-    changed hands: now back within 2 s keeps their time (`kComeBackMs`).
+  - Tried and taken back: letting a player who steps out and straight back in keep their time
+    in the room. Their game reloads the room from its start, so their copy then ruled the room
+    and pulled the player who stayed back to the start positions (measured: eyeballs 234 px
+    apart). The player who stayed keeps the room, as before.
   - Testing aid `MM_DEBUG_ROOMSYNC_TRACE=<file>` writes, every frame, the wall-clock time and each
     synced sprite's place; two computers' files (same machine) compare at the same instants.
 - **Players & Friends during a game** (split screen's pause menu > Options): it drew twice too big

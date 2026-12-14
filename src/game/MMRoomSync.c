@@ -32,7 +32,6 @@
 #define kHistoryFrames  30      ///< frames of this game's room kept to compare another computer's snapshot with
 #define kSameKeeperMs   1000    ///< players who came into a room this close together: the first player keeps it
 #define kResinceMs      500     ///< a remote player's time in a room is only re-estimated when it's this far off
-#define kComeBackMs     2000    ///< a player back in a room this soon counts as never having left it
 
 // ---------------------------------------------------------------------------
 // Procs by number
@@ -634,28 +633,16 @@ static void TraceRoom(short room)
 /// keeps that room.
 void RoomSyncAfterFrame(void)
 {
-    static struct { short room; Uint32 since, leftAt; } before[kMaxPlayers];     // the room just left
     int me = SplitCurrentPlayer();
     short room = RunningRoom() ? gCurrentLevel : -1;
-    Uint32 now = SDL_GetTicks();
 
     if (!SyncOn() || me < 0 || me >= kMaxPlayers)
         return;
+        // (A player coming back counts as new, however soon: their game loads the room afresh,
+        // everything back where it starts, and the one who stayed has it as it really is.)
     if (gSync.players[me].room != room) {
-            // A player stepping out through a doorway and straight back in (or opening the map
-            // for a moment) is still the one who has been there longest. Counted as new, they
-            // handed the room to someone else and took it back, and every handover made each
-            // computer correct its room towards the other's: things jumped back and forth.
-        Uint32 since = now;
-        if (room >= 0 && room == before[me].room && now - before[me].leftAt < kComeBackMs)
-            since = before[me].since;
-        if (gSync.players[me].room >= 0) {
-            before[me].room = gSync.players[me].room;
-            before[me].since = gSync.players[me].since;
-            before[me].leftAt = now;
-        }
         gSync.players[me].room = room;
-        gSync.players[me].since = since;
+        gSync.players[me].since = SDL_GetTicks();
     }
     NoteHistory(room, KeeperOf(room) == me);
     TraceRoom(room);
