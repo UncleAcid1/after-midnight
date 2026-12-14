@@ -60,6 +60,18 @@ say, 10000 sprites: log the layer and break; test builds could abort with a back
 rerun the trial (`MODE=2 SEED=232 TOUR=150`, 3 players, mansion 2, 300 s, with the lag
 proxies) until it happens, and find who links the sprite twice.
 
+## Tested on 2026-12-14 (online Arcade Split Screen, 2 players, local lobby + 60±40 ms lag)
+
+- High-score name keyboard: the results text is hidden behind it (fixed).
+- Team time: one time on both computers (0:23, 0:29, 2:15 in three games), also when both
+  players finished within a fraction of a second (each computer's log said "place 1" for its
+  own player, but the results agree).
+- Map open while the other player picks up a shield: the map's title stays clean; the shield
+  shows in the status bar once the map closes.
+- Not yet confirmed: Zzz kept out of map pictures (the hero didn't visibly fall asleep in the
+  test), custom W/A/S/D key online, Players & Friends, shared save statue, auto-invite.
+- The online leaderboard is not started yet.
+
 ## Not yet tested (do these)
 
 - The `f14c98f5` fixes, one by one (high-score name keyboard, team time, map + item change on
