@@ -24,12 +24,23 @@ extern char **environ;
 
 static Boolean gSpoiled = false;        ///< a cheat code or testing key in this game
 static Boolean gSentThisGame = false;   ///< (one record a game, even if the end is shown twice)
+static Boolean gArcadeGame = false;     ///< Arcade (split screen or online; also over by then)
+static Boolean gGuestGame = false;      ///< played on another computer's game (the host sends; the
+                                        ///  session has ended by the Mansion Complete screen)
 
 /// A new game starts: nothing spoils it yet.
 void LeaderboardNewGame(void)
 {
     gSpoiled = false;
+    LeaderboardContinuedGame();
+}
+
+/// A saved game goes on (its cheats are in gDidCheat): it can send a record of its own.
+void LeaderboardContinuedGame(void)
+{
     gSentThisGame = false;
+    gGuestGame = (NetIsConnected() || NetPlayedTogether()) && NetLocalPlayer() != 0;
+    gArcadeGame = SplitScreenMode() == kSplitModeCoop || NetArcadeActive();
 }
 
 /// A cheat code or testing key was used: this game's record isn't sent.
@@ -237,7 +248,7 @@ void LeaderboardMansionBeaten(char *line, size_t size)
     if (gSentThisGame)
         return;
     gSentThisGame = true;
-    if ((NetIsConnected() || NetPlayedTogether()) && NetLocalPlayer() != 0) {
+    if (gGuestGame || ((NetIsConnected() || NetPlayedTogether()) && NetLocalPlayer() != 0)) {
         snprintf(line, size, "Online leaderboard: the host sends this game's record.");
         return;
     }
@@ -252,7 +263,7 @@ void LeaderboardMansionBeaten(char *line, size_t size)
     StripStringFromEndOfCString(".ZIP", r.mansion, NULL);
     snprintf(r.mkey, sizeof(r.mkey), "%s", LeaderboardMansionKey());
     r.difficulty = gDifficultySetting;
-    r.mode = SplitScreenMode() == kSplitModeCoop || NetArcadeActive() ? "arcade" :
+    r.mode = gArcadeGame || SplitScreenMode() == kSplitModeCoop || NetArcadeActive() ? "arcade" :
              GetNumPlayers() > 1 ? "coop" : "solo";
     r.score = gScore;
     r.seconds = gTimeSpentInMansion > 5 ? gTimeSpentInMansion : 5;

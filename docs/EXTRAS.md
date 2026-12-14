@@ -239,14 +239,34 @@ players; the list shows how many are in each game).
 - **Host a public game**: listed for everyone. **Host a private game**: only your friends see it
   in their list; anyone else needs its code (`RAVEN-4821`), shown while you wait.
 - **Join with a code...**
-- **Friends**: your friend code, adding a friend by theirs, whether each friend is online and
-  hosting (join their game from there), and the people you played with lately (add them as
-  friends in one go). Friends are kept per profile in `Friends/<your ID>.txt`.
+- **Friends**: opens the Players & Friends screen: your friend code and picture, adding a friend
+  by theirs, whether each friend is online and hosting (a **Join** button goes straight into
+  their game), and the people you played with lately. Friends are kept per profile in
+  `Friends/<your ID>.txt`.
 - **Lobby server**: its address (`host:port`), kept in `Online.txt`; `MM_LOBBY=host:port`
   overrides it.
 
 Every player profile has a unique ID, made the first time it's needed (`Player IDs.txt`,
 `ABCD-EFGH-JKLM`): it's the profile's friend code, and what multiplayer saves are filed under.
+
+### Online records
+
+When a mansion is beaten, the game's record (mansion, difficulty, way of playing, score, time,
+secrets, players) goes to the lobby server, and the Mansion Complete screen says what happened
+("Online leaderboard: 3rd place!", or why not). The server keeps the best 50 of each board: one
+mansion, one difficulty, one way of playing (alone, together in turns, or Arcade), highest score
+first, then the fastest time. In a game on several computers the host sends it for everyone
+(the others' screens say so). Only games played as shipped count: no cheat code or testing key,
+no testing aid (`MM_DEBUG_...`), no Fun setting that changes how the game plays, not a replay.
+A mansion is known by a hash of its rooms, so a changed copy of a mansion has a board of its
+own. Ghost Races aren't sent yet.
+
+**Seeing them** (`MMRecordsScreen.c`): on the **High Scores** screen, the "Online records" line
+under the table (click it, press **R**, or a controller's Triangle / Y) shows that mansion's
+board; on **Choose a Mansion**, **R** (or Square / X) on a mansion's card shows its board. The
+board has the top 10, with a tab for each way of playing that has records and buttons for the
+difficulty (Tab or Triangle / Y switches it, L1/R1 or LB/RB the way of playing). It needs the
+lobby: without it, it says it can't reach it.
 
 ### Chat
 

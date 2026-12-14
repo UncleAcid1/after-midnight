@@ -479,6 +479,10 @@ Boolean HandleKeyUpDownEvent(int scancode, SDL_Keycode sym, Boolean isDown, Bool
     if (gDialogBoxIsOpen)
         return false;
 
+        // the High Scores screen: R opens the online records (added by this version)
+    if (isDown && sym == SDLK_r && gCurrentGameMode == kHighScoresScreenMode && !gCustomDialogIsVisible)
+        gOpenOnlineRecords = true;
+
         // typing a cheat code while paused
     if (gGameIsPaused && isDown && ((sym > 0x60 && scancode < 0x7b) || sym == SDLK_SPACE))
         AddKeyToCheatCodeCache(sym);

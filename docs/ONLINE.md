@@ -83,7 +83,7 @@ second:
 Left/Right (or 1-4) switch lists, Up/Down choose. A ban blocks both the player's address and
 their player ID, so a new address or a new profile alone doesn't get them back in. For
 scripts: `mmhd-admin list`, `mmhd-admin ban <address or ID>`, `mmhd-admin unban ...`,
-`mmhd-admin vpn on|off`. Bans and settings are kept in `/var/lib/mmhd-lobby/server.json`
+`mmhd-admin vpn on|off`, `mmhd-admin unrecord <ID>` (online records). Bans and settings are kept in `/var/lib/mmhd-lobby/server.json`
 across restarts.
 
 ### VPN blocking
@@ -150,6 +150,8 @@ A connection starts in lobby mode: one JSON object per line.
 | `attach` (the host, on a new connection: the ticket) | `paired` to both sides, or `error` |
 | `start` / `cancel` (the host) | `started` / `cancelled` |
 | `invite` (the host: a player's ID, and the team save it continues) | in that player's `games`: `invites` (while the game has room) |
+| `record` (a beaten mansion: name, its key, difficulty, way of playing, score, time, secrets, players) | `recorded` (its place, 0 if not on the board) or `record_refused` |
+| `top` (a mansion's name and key, a difficulty) | `top` (its boards: the best 10 of each way of playing) |
 
 The host's game is the hub, as on a local network: each guest gets a connection of its own to
 it. For every joiner the host opens one more connection to the server and `attach`es it with
@@ -164,6 +166,22 @@ Private games are listed only to the host's friends (whoever has the host's ID a
 friends); anyone else needs the code. Profile names are shown to strangers, so the server
 strips anything unprintable and cuts them to 24 characters. It refuses more than 16
 connections from one address and drops a connection that sends an over-long line.
+
+## The online leaderboard
+
+The server keeps the records in `leaderboard.json` in its state folder
+(`/var/lib/mmhd-lobby/`): a board for each mansion, difficulty and way of playing (`solo`,
+`coop`, `arcade`; `race` is accepted but the game doesn't send races yet), the best 50 of each,
+highest score first, then the fastest time. A mansion is known by a key the game makes from its
+rooms (16 hex digits), so a changed copy of a mansion has a board of its own; asked by name
+without a key, the server shows the key most records were sent with (the mansion as shipped).
+Every value is checked (score, time from 5 seconds to 100 hours, secrets 0-100%, 1 to 4
+players, "solo" with exactly one), and a player can send at most 6 records in 10 minutes, an
+address 30 an hour. The game only sends records from games played as shipped, but a changed
+program could send anything: `mmhd-admin unrecord <ID>` takes a player's records off every
+board. In the game the records show from the High Scores screen and Choose a Mansion
+(`docs/EXTRAS.md`, "Online records"). To try it with a lobby on your own computer,
+`MM_DEBUG_LEADERBOARD=1` sends records even with testing aids on.
 
 ## Player IDs and friends
 

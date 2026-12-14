@@ -538,12 +538,14 @@ typedef struct OnlineBoard {
 } OnlineBoard;
 int     OnlineSendRecord(const OnlineRecord *r, char *why, size_t whySize);
 void    LeaderboardNewGame(void);
+void    LeaderboardContinuedGame(void);
 void    LeaderboardNoteCheat(void);
 const char *LeaderboardWhyNot(void);
 const char *LeaderboardMansionKey(void);
 const char *LeaderboardKnownKey(const char *mansion);
 void    LeaderboardMansionBeaten(char *line, size_t size);
-void    LeaderboardShowRecords(const char *mansion, int difficulty);
+void    LeaderboardShowRecords(const char *mansion, int difficulty);     // (MMRecordsScreen.c)
+extern Boolean gOpenOnlineRecords;                                     // (HighScores.c)
 int     OnlineGetRecords(const char *mansion, const char *mkey, int difficulty, OnlineBoard *boards, int max,
                          char *why, size_t whySize);
 void OnlineShareState(void (*share)(void *, size_t));

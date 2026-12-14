@@ -413,11 +413,11 @@ static void ChooserPostDraw(SpriteWorldPtr w)
     Text(15, text, kView.x0, 228, 0, Alpha(kLilac, alpha));
     DrawDifficulty(alpha);
     DrawList(w, alpha);
-    DrawFooter("Click a mansion  -  scroll to see more  -  Esc goes back",
+    DrawFooter("Click a mansion  -  scroll to see more  -  R: its online records  -  Esc goes back",
 #ifdef MM_PS3
-               "Cross: choose    Circle: back    Triangle: difficulty    L1/R1: page",
+               "Cross: choose    Circle: back    Triangle: difficulty    Square: online records    L1/R1: page",
 #else
-               "A: choose    B: back    Y: difficulty    LB/RB: page",
+               "A: choose    B: back    Y: difficulty    X: online records    LB/RB: page",
 #endif
                alpha);
     glPopMatrix();
@@ -590,6 +590,20 @@ static void HandleInput(void)
         gCH.difficulty = (gCH.difficulty + 1) % 3;
         MMPlaySound(0x0b, 8, 1);
     }
+    if (presses & kPadAlt) {        // a mansion's online records (MMRecordsScreen.c)
+        int id = gUI.pointer ? gUI.hover : gUI.focus;
+        if (id >= kIDItem && id - kIDItem < gCH.numItems && gCH.items[id - kIDItem].section != kSectionSaves) {
+            const Item *it = &gCH.items[id - kIDItem];
+            char name[256];
+            if (it->section == kSectionStandard)
+                SWCopyPascalStringToCString(GetMansionNameFromIndex((short)it->index), name);
+            else
+                snprintf(name, sizeof(name), "%s", it->name);
+            LeaderboardShowRecords(name, it->section == kSectionStandard && it->index == 0 ? 1 : gCH.difficulty);
+            gUI.mouseWasDown = true;
+            return;
+        }
+    }
     if (presses & kPadAccept) {
         gUI.pointer = false;
         if (gUI.focus == 0)
@@ -620,6 +634,7 @@ static Boolean ChooserEventCallback(SDL_Event *event)
                 case SDLK_RETURN: case SDLK_KP_ENTER: case SDLK_SPACE: gCH.keyPresses |= kPadAccept; break;
                 case SDLK_ESCAPE: case SDLK_BACKSPACE: gCH.keyPresses |= kPadBack; break;
                 case SDLK_TAB:                      gCH.keyPresses |= kPadAlt2; break;
+                case SDLK_r:                        gCH.keyPresses |= kPadAlt; break;
                 case SDLK_PAGEUP:                   gCH.keyPresses |= kPadPageUp; break;
                 case SDLK_PAGEDOWN:                 gCH.keyPresses |= kPadPageDown; break;
                 case SDLK_HOME:                     gCH.scrollTarget = 0; break;
