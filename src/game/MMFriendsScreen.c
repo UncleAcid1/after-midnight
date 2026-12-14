@@ -226,13 +226,57 @@ int PlayerLevel(const LifetimeStats *s)
 // ---------------------------------------------------------------------------
 // Drawing kit
 
+/// Where the screen (1280x960 design units) goes, in the world's drawing units: scale and offset.
+/// On the menus the world is the whole window and its design scale is the screen's. During a game
+/// (from split screen's pause menu, say) the world is the game's 640x480 below the score bar: the
+/// screen is fitted into what shows of it, centred.
+static void DesignTransform(SpriteWorldPtr w, float *sx, float *sy, float *ox, float *oy)
+{
+    if (w->worldRect.left == 0 && w->worldRect.top == 0 && w->designWidth == 1280) {
+        *sx = w->designScaleH;
+        *sy = w->designScaleV;
+        *ox = *oy = 0;
+    } else {
+        float availW = (float)(w->worldRect.right - w->worldRect.left) * w->windowScaleH;
+        float availH = (float)(w->worldRect.bottom - w->worldRect.top) * w->windowScaleV;
+        float scale = SDL_min(availW / 1280.0f, availH / 960.0f);
+        *sx = *sy = scale > 0 ? scale : 1.0f;
+        *ox = (availW - 1280.0f * *sx) / 2;
+        *oy = (availH - 960.0f * *sy) / 2;
+    }
+}
+
+/// The mouse (or the controller's pointer) in the screen's design units.
+static Boolean DesignMouse(SpriteWorldPtr w, SWPoint *mouse)
+{
+    Boolean down = MMGetMouse(mouse);
+    float sx, sy, ox, oy, x, y;
+
+    if (w->worldRect.left == 0 && w->worldRect.top == 0 && w->designWidth == 1280) {
+        SWConvertCoordinates(w, mouse);
+        return down;
+    }
+    DesignTransform(w, &sx, &sy, &ox, &oy);
+        // MMGetMouse gives the world's units from the window's corner; the drawing starts at the
+        // world's corner
+    x = ((float)mouse->h - (float)w->worldRect.left) * w->windowScaleH;
+    y = ((float)mouse->v - (float)w->worldRect.top) * w->windowScaleV;
+    mouse->h = (short)((x - ox) / sx);
+    mouse->v = (short)((y - oy) / sy);
+    return down;
+}
+
 static void BeginDesign(SpriteWorldPtr w)
 {
+    float sx, sy, ox, oy;
+
+    DesignTransform(w, &sx, &sy, &ox, &oy);
     glMatrixMode(GL_MODELVIEW);
     glPushMatrix();
     glLoadIdentity();
-    glScalef(w->designScaleH, w->designScaleV, 1.0f);
-    gScale = w->designScaleV > 0 ? w->designScaleV : 1.0f;
+    glTranslatef(ox, oy, 0.0f);
+    glScalef(sx, sy, 1.0f);
+    gScale = sy > 0 ? sy : 1.0f;
     glEnable(GL_BLEND);
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
     glEnable(GL_TEXTURE_2D);
@@ -1890,8 +1934,7 @@ static void HandleInput(void)
 
     gFS.keyPresses = 0;
     gFS.wheel = 0;
-    down = MMGetMouse(&mouse);
-    SWConvertCoordinates(gSpriteWorldP, &mouse);
+    down = DesignMouse(gSpriteWorldP, &mouse);
     moved = !gControllerHidesCursor && (mouse.h != gFS.mouse.h || mouse.v != gFS.mouse.v);
     clicked = down && !gFS.mouseWasDown && !gControllerHidesCursor;
     released = !down && gFS.mouseWasDown;

@@ -1659,8 +1659,12 @@ Boolean SplitPauseMenuIsOpen(void)
 static void OpenOptions(Split *s)
 {
     int i;
+    Boolean friendsOnly = s == NULL;        // testing aid: just the Friends screen
 
     SWRect r;
+
+    if (friendsOnly)
+        s = gSplit;
 
     pBindFramebuffer(GL_FRAMEBUFFER, 0);
     glDisable(GL_SCISSOR_TEST);
@@ -1668,7 +1672,10 @@ static void OpenOptions(Split *s)
     SWSetRect(&r, 0, 0, (short)s->windowW, (short)s->windowH);     // the whole window, not a player's view
     gSpriteWorldP->slotTargetHeight = s->windowH;
     SWSetSpriteWorldSlot(gSpriteWorldP, &r);
-    MMDoOptionsDialog();
+    if (friendsOnly)
+        DoFriendsScreen();
+    else
+        MMDoOptionsDialog();
     ResizeSplit(s);                 // (the window may have changed: full screen, stretching)
     for (i = 0; i < s->numPlayers; i++) {
         s->players[i].queueHead = s->players[i].queueTail;     // keys pressed in the dialog
@@ -1958,6 +1965,13 @@ void SplitRunFrame(void)
     if (s->nextFrameAt < now - 100)
         s->nextFrameAt = now + kFrameMs;
     RouteEvents(s);
+    if (getenv("MM_DEBUG_SPLIT_FRIENDS") != NULL && SDL_GetTicks() - s->startTicks > 4000) {
+        static Boolean opened;      // testing aid: the Friends screen, as from the pause menu's Options
+        if (!opened) {
+            opened = true;
+            OpenOptions(NULL);
+        }
+    }
     if (s->network)
         ExchangeWithOtherComputers(s);
     if (s->end == kEndQuit || s->end < 0 || gQuitGame) {
