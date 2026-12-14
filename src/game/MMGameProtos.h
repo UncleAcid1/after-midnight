@@ -372,6 +372,7 @@ int MMDoOpenMovieDialog(void);
 
 // MMEvents.c
 Boolean HasMMEventCallback(void);
+MMEventCallbackPtr GetMMEventCallback(void);
 
 // MMMixer.c
 void MMMixerShareState(void (*share)(void *, size_t));

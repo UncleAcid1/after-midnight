@@ -7,6 +7,105 @@ real name, credit Thom Yorke / UncleAcid1 and Vern Jensen, commits as `Claude <n
 **Branch:** `claude/sharp-pasteur-at2grn` (it holds everything from `claude/deterministic-netplay`
 plus the work below). All of it is pushed. The owner's priority is **Arcade Split Screen online**.
 
+## Latest session (2026-12-14, second part): what's done
+
+Newest first. Commits on `claude/sharp-pasteur-at2grn`:
+
+- **Players & Friends redesign + player pictures (WORK IN PROGRESS, compiles, NOT YET RUN).**
+  Owner's request: "redo the UI for the friends list and make it actually interesting, add
+  option for uploading 100x100 icons (any photo and crop; on PS3 select photos on a flash
+  drive). Fitting for the game, high quality, early-2010s Facebook game vibe."
+  - `src/game/MMFriendsScreen.c` (new): a GL-drawn modal screen (design space 1280x960, same
+    approach as `MMMultiplayerScreen.c`). Pages:
+    - Friends: a profile card (tilted "polaroid" picture, gold level star, stats, friend code
+      ticket with Copy, Change/Remove Picture), tabs Friends / Played With, 4x2 grid of friend
+      cards (picture, online dot, level, Join / Invite / Add Friend, an x to remove with an
+      in-screen confirm), "+ Add a Friend" card (asks for a code with `DoTextEntryDialog`),
+      pages, toasts.
+    - Picker: newest-first grid of photos from ~/Pictures, Desktop, Downloads (PS3:
+      `/dev_usb000-007` and `/dev_hdd0/photo`), thumbnails decoded on a thread (PS3: one a
+      frame), a drop zone (SDL_DROPFILE).
+    - Crop: drag the square, wheel/slider/+- zoom, Rotate, live 100x100 preview as a friend
+      card, Save.
+    - Input: mouse, keys, and the controller, which moves between targets by direction. Pad:
+      A/Cross choose, B/Circle back, Y/Triangle tab or rotate, X/Square picture, L1/R1 pages
+      or zoom.
+    - `DoPlayersDialog` (Options > Players & Friends) now calls `DoFriendsScreen()`.
+      `RunFriendsScreen(canJoin, code, size)` returns a friend's game code to join, for the
+      Multiplayer screen. That hook-up is NOT done yet: its Friends view (`kViewFriends`) is
+      still the old list.
+  - `src/game/MMPictures.c` (new):
+    - Loading uses stb_image with EXIF orientation, shrinks to 1600 px, and converts HEIC with
+      `sips` on the Mac.
+    - Crop does 4x4 supersampling; saving writes a JPEG of at most 7000 bytes with
+      `third_party/stb/stb_image_write.h` (added, v1.19, public domain).
+    - Storage: `<AppSupport>/Pictures/<ID>.jpg` plus `<ID>.pv` ("pending" / "remove" / the
+      lobby's version).
+    - Textures are cached per ID with rounded corners. Players without a picture get a default
+      portrait (their character's head from sprite sheet 00128, frame 68, on a glow of its
+      colour; the character is picked from a hash of the ID).
+  - Lobby protocol (`MMOnline.c`, `server/mmhd_lobby.py`):
+    - The welcome has `"pictures": 1`; the client only sends pictures when it's there.
+    - The hello carries `"card": {"level", "beaten"}`.
+    - New requests: `picture_set` (base64 JPEG), `picture_remove`, and `pictures_get`
+      (up to 8 ids; one `picture` answer each).
+    - The friend status in `games` gains `pv`, `level` and `beaten`.
+    - The server keeps `state/pictures/<ID>.jpg` and `pictures.json`, rate-limits, and checks
+      the JPEG markers. `MAX_LINE` is now 16384.
+    - `mmhd-admin unpicture <ID>` takes a picture down.
+  - `PlayerLevel()`: 1 + sqrt(xp/120), with xp from lifetime stats (coins, mansions x400, keys,
+    doors, games, time).
+- **Online Arcade room sync smoothed** (commit e2abfaee, tested). The guest's jitter, vine
+  trouble and phantom fish hits had three causes:
+  - **The keeper choice drifted.** It used frame counts, which drift between computers. It now
+    uses milliseconds.
+  - **Snapshots lacked speed.** They now carry sprite speed (`vertMoveDelta`) and frame range.
+  - **Late snapshots dragged sprites back.** A sprite the guest had in exactly that state
+    within the last 30 frames is now left alone, and a late snapshot never puts an enemy on
+    the local hero.
+  - Also: online fish keep one look; net version is now 7.
+  - Measured in a fish room with 60±40 ms lag: corrections went from about 100 per 5 s
+    (20–60 px) to 2–10, and the keeper no longer flips. Testing aids:
+    `MM_DEBUG_ROOMSYNC_LOG`, `MM_DEBUG_ROOMSYNC_ALWAYS`.
+  - Note: `MM_DEBUG_AUTOSTART=1` is **Falcon Manor**; its start room has no moving sprites;
+    room 17899 has 6 fish.
+- **Online leaderboard: sending works** (a55fd4ed). The records are not yet shown in the game
+  (`LeaderboardShowRecords` is declared, not written).
+- **Online Arcade freeze fixed** (97c731e0).
+
+## Next work, in order
+
+1. **Run and polish the Friends screen** under Xvfb:
+   - Open it via Options > Players & Friends.
+   - Check that the design coordinates match (mouse hit areas, layout at 1280x960).
+   - Screenshot every page; check text fits; check default portraits look right (frame 68
+     crop).
+   - Test the picker with photos in `$HOME/Pictures`, the crop, the save, and the upload to a
+     local lobby (`server/mmhd_lobby.py --state ...`).
+   - Check that a second instance sees the picture as a friend.
+   - Test drag-and-drop if possible, and controller navigation.
+   - Fix what's broken; aim for high visual quality.
+2. Make the Multiplayer screen's Friends view open `RunFriendsScreen(true, ...)` and join the
+   returned code (see `FriendChosen` / `StartNetworkGame(kRowFriend, ...)`). Show pictures in
+   other places too (lobby rows, Arcade name tags) if it fits.
+3. PS3 build (`docker ... make -f platform/ps3/Makefile`) and RPCS3 check of the screen and the
+   USB picker. The PS3's GL layer supports QUADS/TRIANGLES, RGBA textures, glTexSubImage2D and
+   glRotatef.
+4. Leaderboard: write `LeaderboardShowRecords` (e.g. on the High Scores screen), test sending
+   from a co-op/Arcade game as host, and document it in docs/EXTRAS.md and ONLINE.md.
+5. Untested handoff items below, then the old plan (leaving mid-game, hardening, custom mansion
+   browser, speed).
+
+## For the owner (Thom), when this is released
+
+- Both computers need the new build (net version 7).
+- **Update the lobby server** ("server update" shortcut) for invites, the leaderboard and
+  pictures.
+- Pictures are visible to friends and fellow players. Remove an unfit one with
+  `mmhd-admin unpicture <ID>`.
+
+## Earlier sessions
+
 ## Done in the last session (newest first)
 
 - `f14c98f5` Fixes from Thom's online Arcade test report: dialogs hide the results text (it
@@ -83,7 +182,7 @@ proxies) until it happens, and find who links the sprite twice.
 - Both players in the same room online (levers, enemies, platforms: `MMRoomSync.c`), controllers
   online, chat, continuing a team save online, more than two players on real networks.
 
-## Next work, in order
+## Next work (older list)
 
 1. **Online leaderboard** (Thom's request): lightweight, through the lobby server
    (`server/mmhd_lobby.py`, JSON lines). A finished game's record (mansion, difficulty, score,

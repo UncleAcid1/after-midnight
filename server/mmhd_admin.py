@@ -19,6 +19,7 @@ Also from the command line (for scripts):
     mmhd-admin unban <address or ID>
     mmhd-admin vpn on|off
     mmhd-admin unrecord <ID>         take a player's records off the online leaderboard
+    mmhd-admin unpicture <ID>        take away a player's picture (one that isn't fit to show)
 """
 
 import curses
@@ -356,6 +357,9 @@ def command_line(args):
         request = {"op": args[0]}
         request.update(target(args[1]))
         print(ask(request).get("msg", ""))
+    elif args[0] == "unpicture" and len(args) == 2:
+        print("Picture removed." if ask({"op": "unpicture", "id": args[1].upper()}).get("removed") else
+              "They have no picture.")
     elif args[0] == "unrecord" and len(args) == 2:
         print("Removed %d record(s)." % ask({"op": "unrecord", "id": args[1].upper()}).get("removed", 0))
     elif args[0] == "vpn" and len(args) == 2 and args[1] in ("on", "off"):

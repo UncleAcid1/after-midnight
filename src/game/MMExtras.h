@@ -425,6 +425,8 @@ typedef struct OnlineFriendStatus {
     char    name[64];
     char    code[32];           ///< the game they are hosting, if any
     Boolean online;
+    char    pv[16];             ///< their picture's version on the lobby ("" none)
+    int     level, beaten;      ///< their card (lobbies from before pictures: 0)
 } OnlineFriendStatus;
 const char *OnlineProfileID(const char *profile);
 const char *OnlineMyID(void);
@@ -464,6 +466,40 @@ int  LiveWaitTypedDigit(void);                                   ///< a waiting 
 void OnlineInvitePlayer(const char *id, const char *saveName);  ///< hosting: ask them in
 int  OnlineGetInvites(OnlineInvite *out, int max);              ///< who has asked this player in
 Boolean OnlineFriendStatusFor(const char *id, OnlineFriendStatus *out);
+void OnlineSendLine(const char *line);                          ///< to the lobby, when connected
+Boolean OnlineLobbyHasPictures(void);
+
+/// Players' pictures (MMPictures.c): 100x100, any photo cropped; shared through the lobby.
+#define kPictureSize 100
+typedef struct PictureImage {
+    int     w, h;
+    Uint8  *rgba;
+} PictureImage;
+Boolean PictureIsImageFile(const char *name);
+Boolean PictureLoadFile(const char *path, PictureImage *img, char *why, size_t whySize);
+void    PictureFree(PictureImage *img);
+Boolean PictureRotate(PictureImage *img);
+void    PictureCrop(const PictureImage *img, float left, float top, float side, Uint8 *out, int size);
+Boolean PictureSaveOwn(const char *id, const Uint8 *rgba);
+void    PictureRemoveOwn(const char *id);
+Boolean PictureHasFile(const char *id);
+Boolean PictureIsOwnPicture(const char *id);        ///< a picture of their own (not the character)
+Boolean PictureUploadPending(const char *id);
+unsigned int PictureTexture(const char *id);        ///< a GL texture: their picture or their character
+unsigned int PictureMakeTexture(const Uint8 *rgba, int w, int h);
+int     PictureDefaultCharacter(const char *id);
+void    PictureNoteVersion(const char *id, const char *pv);
+void    PicturesLobbyWelcome(Boolean hasPictures);
+void    PicturesPoll(const char *myID, void (*send)(const char *line));
+void    PicturesReceived(const char *id, const char *pv, const char *base64);
+void    PicturesUploadAnswer(const char *myID, const char *pv, const char *why);
+const char *PicturesUploadError(void);
+void    PicturesForgetTextures(void);
+void    PictureRoundCorners(Uint8 *rgba, int size, float radius);
+/// The friends screen (MMFriendsScreen.c).
+void    DoFriendsScreen(void);
+Boolean RunFriendsScreen(Boolean canJoin, char *joinCode, size_t size);
+int     PlayerLevel(const LifetimeStats *s);
 
 /// The online leaderboard (MMOnline.c sends and fetches, MMLeaderboard.c decides and shows).
 #define kOnlineBoardSize 10

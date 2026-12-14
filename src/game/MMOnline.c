@@ -701,6 +701,7 @@ static struct {
     Boolean     listArrived;
     char        incoming[kMaxPlayers][64];  ///< hosting: guests the lobby is holding for us
     int         numIncoming;
+    Boolean     pictures;                   ///< the lobby keeps players' pictures (MMPictures.c)
 } gLobby = { kLobbyOff, -1 };
 
 #ifdef MM_HAVE_SOCKETS
@@ -749,11 +750,20 @@ static void LobbySend(const char *line)
 static void SendHelloToLobby(void)
 {
     char line[400], name[160];
+    LifetimeStats *stats = ActiveStats();
 
+        // (with the player's card: their level and mansions beaten, for their friends to see)
     JQuote(name, sizeof(name), CurrentProfileName());
-    snprintf(line, sizeof(line), "{\"op\":\"hello\",\"proto\":%d,\"id\":\"%s\",\"name\":%s}\n", kLobbyProto,
-             OnlineMyID(), name);
+    snprintf(line, sizeof(line), "{\"op\":\"hello\",\"proto\":%d,\"id\":\"%s\",\"name\":%s,"
+             "\"card\":{\"level\":%d,\"beaten\":%ld}}\n", kLobbyProto, OnlineMyID(), name,
+             stats != NULL ? PlayerLevel(stats) : 1, stats != NULL ? stats->mansionsBeaten : 0L);
     LobbySend(line);
+}
+
+void OnlineSendLine(const char *line)
+{
+    if (gLobby.state == kLobbyReady)
+        LobbySend(line);
 }
 
 /// Starts connecting to the lobby (if not already).
@@ -773,6 +783,7 @@ void OnlineConnect(void)
     gLobby.numFriendStatus = 0;
     gLobby.listArrived = false;
     gLobby.numIncoming = 0;
+    gLobby.pictures = false;
     snprintf(host, sizeof(host), "%s", OnlineLobbyAddress());
     colon = strrchr(host, ':');
     if (colon != NULL) {
@@ -829,6 +840,14 @@ static void HandleLobbyMessage(const char *line)
     op = JStr(&doc, root, "op");
     if (strcmp(op, "welcome") == 0) {
         snprintf(gLobby.motd, sizeof(gLobby.motd), "%s", JStr(&doc, root, "motd"));
+        gLobby.pictures = JNum(&doc, root, "pictures") != 0;    // (older lobbies: none)
+        PicturesLobbyWelcome(gLobby.pictures);
+    } else if (strcmp(op, "picture") == 0) {
+        PicturesReceived(JStr(&doc, root, "id"), JStr(&doc, root, "pv"), JStr(&doc, root, "jpeg"));
+    } else if (strcmp(op, "picture_saved") == 0) {
+        PicturesUploadAnswer(OnlineMyID(), JStr(&doc, root, "pv"), NULL);
+    } else if (strcmp(op, "picture_refused") == 0) {
+        PicturesUploadAnswer(OnlineMyID(), "", JStr(&doc, root, "msg"));
     } else if (strcmp(op, "error") == 0) {
         snprintf(gLobby.error, sizeof(gLobby.error), "%s", JStr(&doc, root, "msg"));
     } else if (strcmp(op, "hosted") == 0) {
@@ -859,6 +878,11 @@ static void HandleLobbyMessage(const char *line)
             snprintf(f->name, sizeof(f->name), "%s", JStr(&doc, c, "name"));
             snprintf(f->code, sizeof(f->code), "%s", JStr(&doc, c, "code"));
             f->online = JNum(&doc, c, "online") != 0;
+            snprintf(f->pv, sizeof(f->pv), "%s", JStr(&doc, c, "pv"));
+            f->level = (int)JNum(&doc, c, "level");
+            f->beaten = (int)JNum(&doc, c, "beaten");
+            if (gLobby.pictures)
+                PictureNoteVersion(f->id, f->pv);
         }
         gLobby.numInvites = 0;
         arr = JGet(&doc, root, "invites");      // (a lobby from before invites has none)
@@ -968,6 +992,8 @@ void OnlinePoll(void)
     }
     if (gLobby.state == kLobbyReady && gLobby.browsing && SDL_GetTicks() - gLobby.lastList >= kListEveryMs)
         SendList();
+    if (gLobby.state == kLobbyReady)
+        PicturesPoll(OnlineMyID(), LobbySend);
 }
 
 void OnlineBrowse(Boolean on)
@@ -1307,6 +1333,7 @@ int OnlineGetRecords(const char *mansion, const char *mkey, int difficulty, Onli
 
 void OnlineConnect(void) { snprintf(gLobby.error, sizeof(gLobby.error), "Not available on this system yet."); gLobby.state = kLobbyFailed; }
 void OnlineDisconnect(void) {}
+void OnlineSendLine(const char *line) { (void)line; }
 void OnlinePoll(void) {}
 void OnlineBrowse(Boolean on) { (void)on; OnlineConnect(); }
 void OnlineHost(int mode, Boolean isPublic, int character) { (void)mode; (void)isPublic; (void)character; }
@@ -1337,6 +1364,7 @@ Boolean OnlineIsReady(void) { return gLobby.state == kLobbyReady; }
 Boolean OnlineFailed(void) { return gLobby.state == kLobbyFailed; }
 Boolean OnlineIsPaired(void) { return gLobby.state == kLobbyPaired; }
 Boolean OnlineListArrived(void) { return gLobby.listArrived; }
+Boolean OnlineLobbyHasPictures(void) { return gLobby.pictures; }
 const char *OnlineError(void) { return gLobby.error; }
 const char *OnlineMessageOfTheDay(void) { return gLobby.motd; }
 const char *OnlineHostedCode(void) { return gLobby.hosted ? gLobby.hostedCode : NULL; }

@@ -347,6 +347,11 @@ void SetStretchToFit(SWBoolean stretchToFit)
     gStretchToFit = stretchToFit;
 }
 
+MMEventCallbackPtr GetMMEventCallback(void)
+{
+    return gMMEventCallback;
+}
+
 Boolean HasMMEventCallback(void)
 {
     return gMMEventCallback != NULL;

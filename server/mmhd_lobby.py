@@ -11,7 +11,17 @@ forwarding). A connection starts in lobby mode, one JSON object per line:
     <- {"op": "error", "msg": "..."}                 (banned, or through a VPN: then it hangs up)
 
     -> {"op": "list", "friends": ["WXYZ-...", ...]}
-    <- {"op": "games", "games": [...], "friends": [{"id", "name", "online", "code"}...]}
+    <- {"op": "games", "games": [...], "friends": [{"id", "name", "online", "code", "pv", "level",
+        "beaten"}...]}
+
+Players' pictures and cards (the welcome says "pictures": 1 when this lobby has them). A hello may
+carry "card": {"level": 7, "beaten": 3}; "pv" names the version of someone's picture ("" none):
+
+    -> {"op": "picture_set", "jpeg": "<base64>"}   (100x100, at most PICTURE_MAX_BYTES)
+    <- {"op": "picture_saved", "pv": "3f9a..."}  or  {"op": "picture_refused", "msg": "..."}
+    -> {"op": "picture_remove"}
+    -> {"op": "pictures_get", "ids": ["WXYZ-...", ...]}
+    <- {"op": "picture", "id": "WXYZ-...", "pv": "3f9a...", "jpeg": "<base64>"}   (one each; "pv": "" none)
 
     -> {"op": "host", "mode": 0, "public": true, "character": 0}
     <- {"op": "hosted", "code": "RAVEN-4821"}
@@ -59,8 +69,10 @@ Run:  python3 mmhd_lobby.py [--port 47480] [--host 0.0.0.0] [--state DIR] [--adm
 
 import argparse
 import asyncio
+import base64
 import bisect
 import collections
+import hashlib
 import ipaddress
 import json
 import logging
@@ -72,7 +84,7 @@ import time
 import urllib.request
 
 PROTO = 1
-MAX_LINE = 8192
+MAX_LINE = 16384                    # (a player's picture is the longest line: a small JPEG in base64)
 MAX_CONNECTIONS_PER_IP = 16
 MAX_CONNECTIONS = 2000              # everyone at once (the service allows the open files for it)
 MAX_NEW_CONNECTIONS_PER_MINUTE = 40 # from one address
@@ -92,6 +104,10 @@ RECORDS_PER_ID_10MIN = 6            # a player can't send more than this...
 RECORDS_PER_IP_HOUR = 30            # ...nor one address
 RECORD_MODES = ("solo", "coop", "arcade", "race")
 MKEY_PATTERN = re.compile(r"^[0-9a-f]{16}$")
+PICTURE_MAX_BYTES = 9000            # a 100x100 JPEG (the game makes them about 4 kB)
+PICTURES_PER_ID_HOUR = 12           # changes of picture a player can make...
+PICTURES_PER_IP_HOUR = 40           # ...and from one address
+PICTURES_PER_REQUEST = 8            # pictures asked for in one message
 
 VPN_LISTS = [
     "https://raw.githubusercontent.com/X4BNet/lists_vpn/main/output/vpn/ipv4.txt",
@@ -485,6 +501,112 @@ class Game:
         }
 
 
+class Pictures:
+    """Players' pictures (state/pictures/<ID>.jpg) and their last cards (level, mansions beaten),
+    so friends see them even while they're offline."""
+
+    def __init__(self, folder):
+        self.folder = os.path.join(folder, "pictures")
+        self.path = os.path.join(folder, "pictures.json")
+        self.index = {}             # ID -> {"pv": "...", "card": {...}, "when": t}
+        self.set_by_id = collections.defaultdict(collections.deque)
+        self.set_by_ip = collections.defaultdict(collections.deque)
+        self.dirty = False
+        os.makedirs(self.folder, exist_ok=True)
+        try:
+            with open(self.path, encoding="utf-8") as f:
+                data = json.load(f)
+            if isinstance(data, dict):
+                self.index = {k: v for k, v in data.items() if ID_PATTERN.match(k) and isinstance(v, dict)}
+        except (OSError, ValueError):
+            pass
+
+    def save(self):
+        try:
+            with open(self.path + ".tmp", "w", encoding="utf-8") as f:
+                json.dump(self.index, f, separators=(",", ":"))
+            os.replace(self.path + ".tmp", self.path)
+            self.dirty = False
+        except OSError as e:
+            log.warning("couldn't save %s: %s", self.path, e)
+
+    def file(self, ident):
+        return os.path.join(self.folder, ident + ".jpg")
+
+    def pv(self, ident):
+        return self.index.get(ident, {}).get("pv", "")
+
+    def card(self, ident):
+        return self.index.get(ident, {}).get("card", {})
+
+    def note_card(self, ident, card):
+        if not isinstance(card, dict):
+            return
+        clean = {}
+        for key, high in (("level", 999), ("beaten", 100000)):
+            value = card.get(key)
+            if isinstance(value, int) and not isinstance(value, bool) and 0 <= value <= high:
+                clean[key] = value
+        entry = self.index.setdefault(ident, {})
+        if entry.get("card") != clean:
+            entry["card"] = clean
+            entry["when"] = int(time.time())
+            self.save()
+
+    def set(self, client, b64):
+        """A player's new picture. Returns (pv, error)."""
+        now = time.time()
+        try:
+            data = base64.b64decode(str(b64), validate=True)
+        except (ValueError, TypeError):
+            return None, "That picture didn't arrive whole."
+        if not 100 < len(data) <= PICTURE_MAX_BYTES or data[:3] != b"\xff\xd8\xff" or data[-2:] != b"\xff\xd9":
+            return None, "That isn't a picture the game made."
+        if Leaderboard._limited(self.set_by_id[client.id], PICTURES_PER_ID_HOUR, 3600, now) or \
+                Leaderboard._limited(self.set_by_ip[client.ip], PICTURES_PER_IP_HOUR, 3600, now):
+            return None, "Too many new pictures; try again later."
+        self.set_by_id[client.id].append(now)
+        self.set_by_ip[client.ip].append(now)
+        pv = hashlib.sha1(data).hexdigest()[:10]
+        try:
+            with open(self.file(client.id) + ".tmp", "wb") as f:
+                f.write(data)
+            os.replace(self.file(client.id) + ".tmp", self.file(client.id))
+        except OSError as e:
+            log.warning("couldn't save a picture: %s", e)
+            return None, "The server couldn't keep it; try again later."
+        entry = self.index.setdefault(client.id, {})
+        entry["pv"] = pv
+        entry["when"] = int(now)
+        self.save()
+        log.info("picture: %s (%s) has a new one (%d bytes)", client.name, client.id, len(data))
+        return pv, None
+
+    def remove(self, ident):
+        entry = self.index.get(ident)
+        if entry is None or not entry.get("pv"):
+            return False
+        entry["pv"] = ""
+        try:
+            os.remove(self.file(ident))
+        except OSError:
+            pass
+        self.save()
+        return True
+
+    def get(self, ident):
+        """(pv, base64) of a player's picture; ("", "") when they have none."""
+        pv = self.pv(ident)
+        if not pv:
+            return "", ""
+        try:
+            with open(self.file(ident), "rb") as f:
+                return pv, base64.b64encode(f.read()).decode("ascii")
+        except OSError:
+            return "", ""
+
+
+
 class Lobby:
     def __init__(self, motd="", state="."):
         self.games = {}             # code -> Game, while it can be joined
@@ -501,6 +623,7 @@ class Lobby:
         self.motd = motd
         self.store = Store(state)
         self.leaderboard = Leaderboard(state)
+        self.pictures = Pictures(state)
         self.vpn = VpnCheck(state)
 
     def new_code(self):
@@ -683,9 +806,29 @@ class Lobby:
                 if refusal is not None:
                     client.send({"op": "error", "msg": refusal})
                     return None
-                client.send({"op": "welcome", "motd": self.motd})
+                if client.id is not None:
+                    self.pictures.note_card(client.id, msg.get("card"))
+                client.send({"op": "welcome", "motd": self.motd, "pictures": 1})
             elif op == "ping":
                 client.send({"op": "pong"})
+            elif op == "picture_set":
+                if client.id is None:
+                    client.send({"op": "error", "msg": "Say hello first."})
+                    continue
+                pv, why = self.pictures.set(client, msg.get("jpeg", ""))
+                client.send({"op": "picture_saved", "pv": pv} if why is None else
+                            {"op": "picture_refused", "msg": why})
+            elif op == "picture_remove":
+                if client.id is not None:
+                    self.pictures.remove(client.id)
+                    client.send({"op": "picture_saved", "pv": ""})
+            elif op == "pictures_get":
+                ids = msg.get("ids", [])
+                for ident in (ids if isinstance(ids, list) else [])[:PICTURES_PER_REQUEST]:
+                    ident = str(ident).upper()
+                    if ID_PATTERN.match(ident):
+                        pv, jpeg = self.pictures.get(ident)
+                        client.send({"op": "picture", "id": ident, "pv": pv, "jpeg": jpeg})
             elif op == "record":
                 if client.id is None:
                     client.send({"op": "error", "msg": "Say hello first."})
@@ -818,6 +961,9 @@ class Lobby:
                 "online": c is not None,
                 "code": c.hosting.code if c is not None and c.hosting is not None and c.hosting.open_places() > 0
                 else "",
+                "pv": self.pictures.pv(fid),
+                "level": self.pictures.card(fid).get("level", 0),
+                "beaten": self.pictures.card(fid).get("beaten", 0),
             })
         invites = []
         if client.id:
@@ -923,6 +1069,9 @@ class Lobby:
 
     def admin(self, req):
         op = req.get("op")
+        if op == "unpicture":
+            ident = str(req.get("id", "")).upper()
+            return {"ok": True, "removed": self.pictures.remove(ident)}
         if op == "unrecord":
             ident = str(req.get("id", "")).upper()
             return {"ok": True, "removed": self.leaderboard.remove_id(ident)}
