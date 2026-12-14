@@ -97,7 +97,24 @@ run before is kept as `After Midnight log previous.txt`).
   photo is fine), and a sentence on what you did just before.
 
 The log also says how much memory is free (at startup, then every 30 seconds or so) and the
-frame rate every 10 seconds: useful when something is slow or a picture doesn't load.
+frame rate every 10 seconds: useful when something is slow or a picture doesn't load. Under
+each frame rate, where a frame's time went:
+
+    Frame rate: 59.9 per second
+      a frame: the game 9.3 ms (of which waiting for the RSX mid-frame 0.4 ms, 1.0 times), then
+      the swap 7.4 ms (the RSX finishing, the TV's next picture); 412 draws
+
+"The game" is the PPU's work (the game itself and sending the drawing); "the swap" is the wait
+for the RSX to finish drawing and for the TV's next picture (60 a second). At 60 frames a
+second the two add up to about 16.7 ms. If the frame rate is lower and the game's part is
+large, the PPU is the slow part; if the swap's part is large, the RSX is.
+
+**Overlapping frames (a test).** Normally the PPU waits for the RSX to finish a frame before
+it starts the next, so their times add up. With `MM_PS3_PIPELINE=1` in the settings file the
+PPU makes the next frame while the RSX draws this one (each with half of the vertex memory),
+which can raise the frame rate when both are busy. It's new and only tested by building it: try
+it in RPCS3 and on the PS3 (4-player split screen is the hardest case), compare the frame rate
+lines in the log with and without it, and look for anything drawn wrong.
 
 If the game stops moving, after 3 seconds the log says what it was doing (`No new frame for
 3000 ms ...`), with the last graphics operations. If it keeps drawing but stops reading the
@@ -118,6 +135,7 @@ folder) can switch on the same testing aids as on the computer, one per line:
     MM_PS3_OVERSCAN=10             # "Fit the picture on a TV" makes it 10% smaller (7 if not set)
     MM_LOBBY=192.168.1.20:47480    # another lobby server (a test one on your network)
     MM_DEBUG_CHECKSUM=1            # relay co-op: log what is compared between the computers
+    MM_PS3_PIPELINE=1              # (try it) make the next frame while the RSX draws this one
 
 Lines starting with `#` are ignored. The log lists the settings it read at the top. Delete
 the file (or empty it) to play normally.
