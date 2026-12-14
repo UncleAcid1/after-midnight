@@ -703,7 +703,7 @@ static void DrawLabel(SpritePtr textP, const char *text, short left, short top, 
     SWTextSpriteDrawProc(textP, textP->curFrameP, 0, 0);
 }
 
-/// The status bar: "Player 2" right above the score.
+/// The status bar: "Player 2" under "Score:" (above the score it covered the last digits).
 void MultiplayerDrawStatusBar(SpriteWorldPtr w)
 {
     static const unsigned char gold[3] = { 0xf4, 0xe0, 0x7a };
@@ -716,7 +716,7 @@ void MultiplayerDrawStatusBar(SpriteWorldPtr w)
     if (labelP == NULL)
         labelP = MakeLabel("BlackChancery", 11, gold);
     snprintf(text, sizeof(text), "Player %d", gMulti.active + 1);
-    DrawLabel(labelP, text, 480, 0, 632, 12, 1, 0xffff);
+    DrawLabel(labelP, text, 436, 21, 498, 33, 1, 0xffff);
 }
 
 /// The play area: "It is Henry's turn" at the bottom right, and a banner after a turn changes.

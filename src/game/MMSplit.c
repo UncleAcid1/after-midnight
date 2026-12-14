@@ -587,12 +587,17 @@ static void ComputeLayout(Split *s)
 // ---------------------------------------------------------------------------
 // Input: each player's keys and controller go to their own game only
 
+/*  On several computers each has one player, its own (firstLocal): this computer's keyboard and
+    controllers are all theirs. (Every slot is marked as the keyboard there, which made the first
+    slot, the host's, take every key: a guest's hero didn't move.) */
 static int ControllerOwner(Split *s, SDL_JoystickID id)
 {
     int pad = ControllerIndexForInstanceID(id), i;
 
     if (pad < 0)
         return -1;
+    if (s->network)
+        return s->firstLocal;
     for (i = 0; i < s->numPlayers; i++)
         if (s->input[i] == kSplitInputPad1 + pad)
             return i;
@@ -602,6 +607,9 @@ static int ControllerOwner(Split *s, SDL_JoystickID id)
 static int InputOwner(Split *s, int input)
 {
     int i;
+
+    if (s->network)
+        return input == kSplitInputKeyboard || input == kSplitInputKeyboardLeft ? s->firstLocal : -1;
     for (i = 0; i < s->numPlayers; i++)
         if (s->input[i] == input)
             return i;
