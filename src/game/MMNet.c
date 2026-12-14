@@ -576,6 +576,32 @@ static void PlayerLeft(int player)
 // ---------------------------------------------------------------------------
 // Receiving
 
+/// Text from another computer: at most len bytes, up to a 0, without control characters.
+static void CopyText(char *out, size_t size, const Uint8 *in, int len)
+{
+    size_t n = 0;
+    int i;
+
+    for (i = 0; i < len && in[i] != 0 && n + 1 < size; i++)
+        if (in[i] >= 0x20 && in[i] != 0x7f)
+            out[n++] = (char)in[i];
+    out[n] = 0;
+}
+
+/// A player ID from another computer (ABCD-EFGH-JKLM: capitals, digits, dashes), or "". IDs
+/// name the group's save folder.
+static void CopyID(char *out, size_t size, const Uint8 *in)
+{
+    int i;
+
+    CopyText(out, size, in, 14);
+    for (i = 0; out[i]; i++)
+        if (!((out[i] >= 'A' && out[i] <= 'Z') || (out[i] >= '0' && out[i] <= '9') || out[i] == '-')) {
+            out[0] = 0;
+            return;
+        }
+}
+
 static void HandleMessage(NetLink *link, int from, Uint8 type, const Uint8 *payload, int length)
 {
     NetFrame *f;
@@ -615,9 +641,8 @@ static void HandleMessage(NetLink *link, int from, Uint8 type, const Uint8 *payl
             p = gNet.numPlayers++;
             link->player = p;
             gNet.wanted[p] = payload[1];        // (SendRoster decides what their place allows)
-            snprintf(gNet.ids[p], sizeof(gNet.ids[p]), "%.14s", (const char *)payload + 2);
-            snprintf(gNet.names[p], sizeof(gNet.names[p]), "%.*s", length - 16 > 63 ? 63 : length - 16,
-                     (const char *)payload + 16);
+            CopyID(gNet.ids[p], sizeof(gNet.ids[p]), payload + 2);
+            CopyText(gNet.names[p], sizeof(gNet.names[p]), payload + 16, length - 16);
             gNet.left[p] = false;
             SendRoster();
             break;
@@ -629,12 +654,12 @@ static void HandleMessage(NetLink *link, int from, Uint8 type, const Uint8 *payl
             for (p = 0, n = 2; p < gNet.numPlayers && n + 16 <= length; p++) {
                 int len;
                 gNet.characters[p] = payload[n] < kNumCharacters ? payload[n] : 0;
-                snprintf(gNet.ids[p], sizeof(gNet.ids[p]), "%.14s", (const char *)payload + n + 1);
+                CopyID(gNet.ids[p], sizeof(gNet.ids[p]), payload + n + 1);
                 len = payload[n + 15];
                 n += 16;
                 if (n + len > length)
                     len = length - n;
-                snprintf(gNet.names[p], sizeof(gNet.names[p]), "%.*s", len > 63 ? 63 : len, (const char *)payload + n);
+                CopyText(gNet.names[p], sizeof(gNet.names[p]), payload + n, len);
                 n += len;
             }
             for (; p < kMaxPlayers; p++)            // (a short roster: no one there)
@@ -696,7 +721,7 @@ static void HandleMessage(NetLink *link, int from, Uint8 type, const Uint8 *payl
             break;
         case kMsgRefused:           // the host won't take this computer: why
             if (!gNet.isHost) {
-                snprintf(gNet.refusal, sizeof(gNet.refusal), "%.*s", length > 250 ? 250 : length, (const char *)payload);
+                CopyText(gNet.refusal, sizeof(gNet.refusal), payload, length > 250 ? 250 : length);
                 gNet.peerLeft = true;
             }
             break;
@@ -741,7 +766,7 @@ static void HandleMessage(NetLink *link, int from, Uint8 type, const Uint8 *payl
         case kMsgSave:
             if (length >= 1) {
                 gNet.saveChoice = payload[0];
-                snprintf(gNet.lastSaveName, sizeof(gNet.lastSaveName), "%.*s", length - 1, (const char *)payload + 1);
+                CopyText(gNet.lastSaveName, sizeof(gNet.lastSaveName), payload + 1, length - 1);
                 if (gNet.lastSaveName[0] == 0)
                     snprintf(gNet.lastSaveName, sizeof(gNet.lastSaveName), "Saved game");
             }
@@ -749,7 +774,7 @@ static void HandleMessage(NetLink *link, int from, Uint8 type, const Uint8 *payl
         case kMsgNoMansion:
             gNet.peerHasNoMansion = true;
             gNet.noMansionPlayer = from;
-            snprintf(gNet.missingMansionName, sizeof(gNet.missingMansionName), "%.*s", length, (const char *)payload);
+            CopyText(gNet.missingMansionName, sizeof(gNet.missingMansionName), payload, length);
             PlayerLeft(from);
             break;
         case kMsgChat:
@@ -1621,13 +1646,14 @@ Boolean NetClientWaitForStart(void)
             // the host is continuing our saved game: keep its copy
         int at = n + 257, nameLen = p[at++], saveLen;
         char saveName[128];
-        snprintf(saveName, sizeof(saveName), "%.*s", nameLen, (const char *)p + at);
+        CopyText(saveName, sizeof(saveName), p + at, at + nameLen <= gNet.startLen ? nameLen : 0);
         at += nameLen;
-        saveLen = (int)GetU32(p + at);
+        saveLen = at + 4 <= gNet.startLen ? (int)(GetU32(p + at) & 0x7fffffff) : gNet.startLen;
         at += 4;
-        if (at + saveLen + 4 <= gNet.startLen && saveName[0] != 0 && strchr(saveName, '/') == NULL) {
-            int sideAt = at + saveLen + 4, sideLen = (int)GetU32(p + at + saveLen), saveMode;
-            if (sideAt + sideLen > gNet.startLen)
+        if (saveLen <= gNet.startLen && at + saveLen + 4 <= gNet.startLen && saveName[0] != 0 &&
+            saveName[0] != '.' && strpbrk(saveName, "/\\:") == NULL) {
+            int sideAt = at + saveLen + 4, sideLen = (int)(GetU32(p + at + saveLen) & 0x7fffffff), saveMode;
+            if (sideLen > gNet.startLen - sideAt)
                 sideLen = gNet.startLen - sideAt;
             saveMode = kMultiSaveCoop;
             if (!MultiSaveStoreReceived(saveMode, saveName, p + at, saveLen, p + sideAt, sideLen, gNet.continuePath,

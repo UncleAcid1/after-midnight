@@ -660,7 +660,7 @@ static Boolean KeepReceivedFile(const Uint8 *data, int length, char *pathOut, si
 
     if (folder == NULL || !TeamSaveDecode(data, length, &t, true))
         return false;
-    if (strchr(t.name, '/') != NULL) {
+    if (strpbrk(t.name, "/\\:") != NULL || t.name[0] == '.') {      // (a name from another computer)
         TeamSaveFree(&t);
         return false;
     }
@@ -724,7 +724,11 @@ void TeamSaveNetMessage(int type, int from, const Uint8 *p, int length)
         case kMsgSaveDone:
             if (!IsHost() && length >= 5) {
                 char text[300];
-                snprintf(text, sizeof(text), "%.*s", length - 5 > 299 ? 299 : length - 5, (const char *)p + 5);
+                int i, n = 0;
+                for (i = 5; i < length && n < 299; i++)        // (text from another computer)
+                    if (p[i] >= 0x20 && p[i] != 0x7f)
+                        text[n++] = (char)p[i];
+                text[n] = 0;
                 ShowNotice(text, p[4] != 0);
             }
             break;

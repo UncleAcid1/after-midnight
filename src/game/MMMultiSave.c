@@ -43,8 +43,12 @@ static const char *GroupFolder(int mode, char ids[][16], int count, Boolean crea
     if (count < 2 || count > kMaxPlayers)
         return NULL;
     for (i = 0; i < count; i++) {
+        const char *c;
         if (strlen(ids[i]) != 14)
             return NULL;
+        for (c = ids[i]; *c; c++)       // (IDs come from other computers: a folder name, nothing more)
+            if (!((*c >= 'A' && *c <= 'Z') || (*c >= '0' && *c <= '9') || *c == '-'))
+                return NULL;
         memcpy(sorted[i], ids[i], 16);
     }
     qsort(sorted, (size_t)count, sizeof(sorted[0]), CompareIDs);
