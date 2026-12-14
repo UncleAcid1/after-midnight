@@ -986,6 +986,14 @@ void ControllerFrame(void)
 
 /// Split screen: the controllers are opened once; each player's game sees only its own
 /// controller's events.
+/// Forgets every button and stick direction held (a game coming back from a pause menu whose
+/// releases it never saw).
+void ControllerReleaseAll(void)
+{
+    memset(gPadHeld, 0, sizeof(gPadHeld));
+    gHeldDir = 0;
+}
+
 void MMControllerShareState(void (*share)(void *, size_t))
 {
     share(gControllers, sizeof(gControllers));

@@ -68,6 +68,7 @@ typedef struct SplitPlayer {
     int             debugAction;    ///< testing aid: 1 finish, 2 die
     Boolean         presented;      ///< drew a frame since the last time events were pumped
     Boolean         pumped;
+    Boolean         releaseKeys;    ///< let go of every key and button before its next input
     Uint32          finishMs;       ///< race time, penalties included
     long            baseSeconds;    ///< a continued team save: the time played before
     int             deaths;
@@ -802,6 +803,12 @@ Boolean SplitPumpPlayerEvents(void)
         MMCoroutineYield();         // a loop waiting for something without drawing: next frame
     p->pumped = true;
     p->presented = false;
+    if (p->releaseKeys) {
+            // back from the pause menu or Options: the releases made meanwhile never came here
+        p->releaseKeys = false;
+        ResetKeys();
+        ControllerReleaseAll();
+    }
     while (p->queueHead != p->queueTail) {
         SDL_Event e = p->queue[p->queueHead];
         p->queueHead = (p->queueHead + 1) % kEventQueueSize;
@@ -1631,8 +1638,10 @@ static void TogglePauseMenu(Split *s)
     } else {
         Uint32 pausedFor = SDL_GetTicks() - s->pausedAt;
         s->startTicks += pausedFor;
-        for (i = 0; i < s->numPlayers; i++)
+        for (i = 0; i < s->numPlayers; i++) {
             s->players[i].queueHead = s->players[i].queueTail;     // drop keys pressed meanwhile
+            s->players[i].releaseKeys = true;                       // and nothing stays held
+        }
         ResumeMusic(false);
     }
 }
@@ -1654,8 +1663,10 @@ static void OpenOptions(Split *s)
     SWSetSpriteWorldSlot(gSpriteWorldP, &r);
     MMDoOptionsDialog();
     ResizeSplit(s);                 // (the window may have changed: full screen, stretching)
-    for (i = 0; i < s->numPlayers; i++)
+    for (i = 0; i < s->numPlayers; i++) {
         s->players[i].queueHead = s->players[i].queueTail;     // keys pressed in the dialog
+        s->players[i].releaseKeys = true;
+    }
 }
 
 static void HandlePauseInput(Split *s, int press)

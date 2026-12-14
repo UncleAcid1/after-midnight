@@ -166,6 +166,7 @@ short GetExtraSoundIndex(int which);
 void InitControllers(void);
 Boolean HandleControllerEvent(SDL_Event *event);
 void ControllerFrame(void);
+void ControllerReleaseAll(void);
 Boolean IsControllerConnected(void);
 int  GetNumControllers(void);
 Boolean ControllerSlotConnected(int slot);     ///< controller slot (0 = controller 1) has one plugged in
