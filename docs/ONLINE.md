@@ -14,7 +14,7 @@ connects *out* to a small lobby server, which introduces them and then carries t
 
 It needs one TCP port open to the internet (47480 by default). The smallest cloud instance is
 plenty: a game sends a few dozen bytes a frame each way, so one server carries many games at
-once (each has its own code and its own connections). It keeps only bans and settings on disk; a game
+once (each has its own code and its own connections). It keeps only bans, settings and the player book (for the dashboard) on disk; a game
 disappears when its host leaves or after three hours without starting.
 
 Players point the game at it in Multiplayer → a game type → Play online... → Lobby server
@@ -40,7 +40,7 @@ user that can't write anywhere, and may hold 8192 open connections.
 4. **Install the server** (from the repository folder on your computer; the instance's public
    IP is on its page):
 
-       scp -i <key file> server/mmhd_lobby.py server/mmhd_admin.py server/install.sh ubuntu@<public IP>:
+       scp -i <key file> server/mmhd_lobby.py server/mmhd_admin.py server/dashboard.html server/install.sh ubuntu@<public IP>:
        ssh -i <key file> ubuntu@<public IP> sudo bash install.sh
 
    (On Windows, `scp` and `ssh` work in PowerShell; on macOS/Linux first `chmod 600 <key file>`.)
@@ -55,16 +55,18 @@ user that can't write anywhere, and may hold 8192 open connections.
 ## Looking after it: mmhd-admin
 
 **From a Mac, with no typing:** run `bash server/mac/make_shortcuts.sh` once from the game's
-folder. It makes two shortcuts, in the folder holding the game's folder if that's a folder on
+folder. It makes the shortcuts, in the folder holding the game's folder if that's a folder on
 the Desktop, otherwise on the Desktop (`--into <folder>` for elsewhere; they can be moved
 later). It remembers the server and the folder in `~/.mmhd-server.conf`, and the shortcuts
 find the SSH key by themselves if it moves (on the Desktop, in a folder on it, in Downloads
 or Documents):
 
 - **Midnight Mansion Server**: double-click to open the control screen below.
+- **Midnight Mansion Dashboard**: double-click to open the dashboard (below) in the web browser.
+  Keep its Terminal window open while you use it; closing the window ends the connection.
 - **Update Midnight Mansion Server**: double-click after getting a new version of the game's
   folder: it copies the newest server files to the server and reinstalls (bans and settings
-  are kept), then refreshes both shortcuts. It uses the newest copy of the folder on the
+  are kept), then refreshes the shortcuts. It uses the newest copy of the folder on the
   Desktop, in Downloads or Documents (and `git pull`s it first if it's a git checkout).
 
 Otherwise, on the server (in the SSH window) type `mmhd-admin`. It's a plain screen that updates every
@@ -85,6 +87,35 @@ their player ID, so a new address or a new profile alone doesn't get them back i
 scripts: `mmhd-admin list`, `mmhd-admin ban <address or ID>`, `mmhd-admin unban ...`,
 `mmhd-admin vpn on|off`. Bans and settings are kept in `/var/lib/mmhd-lobby/server.json`
 across restarts.
+
+### The dashboard
+
+The same in a web browser, with more to see: tiles with how many are online, waiting, playing;
+a graph of players online over the last 24 hours; everyone online as cards; the games
+waiting and being played, with who's in them; the **friends network** (a graph of who has
+whom as a friend: gold lines both ways, dashed one way; drag players around, scroll to zoom,
+tick "who played together" for those links too); the **player book**, every player the
+server has seen (search by name, ID, address or computer); recent activity; and the Turned
+away / Banned / Let in lists. Click any player for their page: every name they've used, ID,
+address, country, first and last seen, visits, games played, friends (★ both ways), who
+added them, who they played with, other profiles from the same address or computer, your
+own notes, and Disconnect / Ban / Let in / Forget. Everything asks "are you sure?" first.
+
+Each player's picture is a little ghost made from their player ID (the same ID always gets
+the same ghost); the game has no profile pictures to send. "Computer" fills in once the game
+sends a computer ID in its hello (`"machine"`; this version of the game doesn't yet).
+
+The player book is kept in `/var/lib/mmhd-lobby/players.json` (up to 20,000 players; the
+longest-unseen are forgotten past that). It holds addresses and who's friends with whom:
+keep it private. The activity feed and the 24-hour graph start again when the server
+restarts.
+
+The dashboard listens on `127.0.0.1:47481` on the server only, so it isn't open to the
+internet: the shortcut reaches it through SSH with your key
+(`ssh -i <key> -N -L 47481:127.0.0.1:47481 ubuntu@<server>`, then open
+`http://localhost:47481/`). It only answers pages opened as localhost, and changes need a
+header only the dashboard sends, so other websites can't use it through your browser.
+`--web-port 0` turns it off.
 
 ### VPN blocking
 
@@ -124,7 +155,7 @@ passwords), and only ports 22 and 47480 are open. Keep the key file private.
 - **State:** `systemctl status mmhd-lobby`. Restart: `sudo systemctl restart mmhd-lobby`
   (games in progress end; players just host again).
 - **Updating:** the **Update Midnight Mansion Server** shortcut, or by hand: copy the new
-  `mmhd_lobby.py`, `mmhd_admin.py` and `install.sh` over and run `sudo bash install.sh` again
+  `mmhd_lobby.py`, `mmhd_admin.py`, `dashboard.html` and `install.sh` over and run `sudo bash install.sh` again
   (bans and settings are kept).
 - **Reboots:** safe at any time; the service and the firewall rule come back by themselves.
   Ubuntu installs security updates on its own (unattended-upgrades) but doesn't reboot for

@@ -1,0 +1,1004 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>After Midnight · Lobby dashboard</title>
+<!--
+  The lobby server's dashboard: served by mmhd_lobby.py on 127.0.0.1 only, reached from the
+  owner's Mac through an SSH tunnel (the Midnight Mansion Dashboard shortcut). Everything a
+  player sent (names) is put on the page as text, never as HTML.
+-->
+<style>
+:root {
+  --bg0: #090a16; --bg1: #12122a; --panel: rgba(28, 26, 58, .72); --panel2: rgba(40, 36, 80, .55);
+  --line: rgba(160, 150, 255, .14); --line2: rgba(160, 150, 255, .28);
+  --text: #ece9ff; --dim: #a39fc7; --faint: #6f6b98;
+  --moon: #f3eeff; --violet: #9b8cff; --candle: #ffbd59; --green: #5ee49a; --red: #ff7a8a; --blue: #6cc7ff;
+  --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --serif: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
+}
+* { box-sizing: border-box; }
+html { background: var(--bg0); }
+html, body { margin: 0; }
+body {
+  font: 14px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+  color: var(--text); min-height: 100vh;
+  background:
+    radial-gradient(1200px 600px at 85% -10%, rgba(155, 140, 255, .18), transparent 60%),
+    radial-gradient(900px 500px at -10% 110%, rgba(255, 189, 89, .07), transparent 60%),
+    linear-gradient(180deg, var(--bg1), var(--bg0) 70%);
+  background-attachment: fixed;
+}
+body::before {      /* stars */
+  content: ""; position: fixed; inset: 0; pointer-events: none; opacity: .55; z-index: 0;
+  background-image:
+    radial-gradient(1px 1px at 10% 20%, #fff, transparent), radial-gradient(1px 1px at 30% 70%, #fff, transparent),
+    radial-gradient(1px 1px at 55% 15%, #fff, transparent), radial-gradient(1.5px 1.5px at 75% 40%, #fff, transparent),
+    radial-gradient(1px 1px at 90% 80%, #fff, transparent), radial-gradient(1px 1px at 45% 90%, #fff, transparent),
+    radial-gradient(1px 1px at 65% 60%, #ddd, transparent), radial-gradient(1px 1px at 20% 50%, #ccc, transparent);
+  background-size: 600px 500px;
+}
+main { position: relative; z-index: 1; max-width: 1480px; margin: 0 auto; padding: 20px 24px 60px; }
+button { font: inherit; color: inherit; cursor: pointer; }
+input, textarea { font: inherit; color: var(--text); }
+.mono { font-family: var(--mono); font-size: 12.5px; letter-spacing: .02em; }
+.dim { color: var(--dim); } .faint { color: var(--faint); }
+
+/* header */
+header { display: flex; align-items: center; gap: 16px; margin-bottom: 20px; flex-wrap: wrap; }
+.brand { display: flex; align-items: center; gap: 14px; margin-right: auto; }
+.brand h1 { font: 600 22px/1.1 var(--serif); margin: 0; letter-spacing: .06em; font-variant: small-caps; }
+.brand .sub { color: var(--dim); font-size: 12.5px; letter-spacing: .08em; text-transform: uppercase; }
+.moon { width: 44px; height: 44px; filter: drop-shadow(0 0 14px rgba(243, 238, 255, .45)); }
+.pill { display: inline-flex; align-items: center; gap: 8px; padding: 7px 13px; border-radius: 999px;
+  background: var(--panel); border: 1px solid var(--line); font-size: 13px; white-space: nowrap; }
+.dot { width: 9px; height: 9px; border-radius: 50%; background: var(--green); box-shadow: 0 0 10px var(--green); flex: none; }
+.dot.off { background: var(--red); box-shadow: 0 0 10px var(--red); }
+.dot.idle { background: var(--faint); box-shadow: none; }
+.live .dot { animation: pulse 2s ease-in-out infinite; }
+@keyframes pulse { 50% { opacity: .35; } }
+.switch { display: inline-flex; align-items: center; gap: 10px; background: var(--panel); border: 1px solid var(--line);
+  border-radius: 999px; padding: 5px 6px 5px 13px; font-size: 13px; }
+.switch button { width: 44px; height: 24px; border-radius: 999px; border: 0; position: relative; background: #3a3660; transition: background .2s; }
+.switch button::after { content: ""; position: absolute; top: 3px; left: 3px; width: 18px; height: 18px; border-radius: 50%;
+  background: #fff; transition: transform .2s; }
+.switch button.on { background: var(--green); }
+.switch button.on::after { transform: translateX(20px); }
+
+/* panels */
+.grid { display: grid; gap: 16px; }
+.panel { background: var(--panel); border: 1px solid var(--line); border-radius: 16px; padding: 16px 18px;
+  backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); min-width: 0; }
+.panel h2 { font: 600 13px/1 system-ui, sans-serif; letter-spacing: .12em; text-transform: uppercase; color: var(--dim);
+  margin: 0 0 14px; display: flex; align-items: center; gap: 10px; }
+.panel h2 .count { background: var(--panel2); border: 1px solid var(--line); color: var(--text); border-radius: 999px;
+  padding: 3px 9px; font-size: 11.5px; letter-spacing: 0; }
+.panel h2 .right { margin-left: auto; display: flex; gap: 8px; align-items: center; text-transform: none; letter-spacing: 0; font-weight: 400; }
+.tiles { grid-template-columns: repeat(6, minmax(0, 1fr)); margin-bottom: 16px; }
+.tile { padding: 14px 16px; position: relative; overflow: hidden; }
+.tile .label { color: var(--dim); font-size: 12px; text-transform: uppercase; letter-spacing: .1em; }
+.tile .value { font: 600 30px/1.15 var(--serif); margin-top: 6px; }
+.tile .note { color: var(--faint); font-size: 12px; margin-top: 2px; }
+.tile::after { content: ""; position: absolute; right: -30px; top: -30px; width: 90px; height: 90px; border-radius: 50%;
+  background: radial-gradient(circle, var(--glow, rgba(155, 140, 255, .25)), transparent 70%); }
+.row2 { grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); margin-bottom: 16px; }
+.row1 { margin-bottom: 16px; }
+@media (max-width: 1100px) { .tiles { grid-template-columns: repeat(3, 1fr); } .row2 { grid-template-columns: 1fr; } }
+
+/* chart */
+.chart { width: 100%; height: 150px; display: block; }
+.chart text { fill: var(--faint); font-size: 11px; }
+
+/* player cards */
+.cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 10px; }
+.card { display: flex; gap: 12px; padding: 12px; border-radius: 12px; background: var(--panel2); border: 1px solid var(--line);
+  cursor: pointer; transition: border-color .15s, transform .15s; align-items: center; min-width: 0; }
+.card:hover { border-color: var(--line2); transform: translateY(-1px); }
+.card .info { min-width: 0; flex: 1; }
+.card .name { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.card .meta { color: var(--dim); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.badge { display: inline-block; font-size: 11px; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--line2);
+  color: var(--dim); white-space: nowrap; }
+.badge.lobby { color: var(--blue); border-color: rgba(108, 199, 255, .35); }
+.badge.host { color: var(--candle); border-color: rgba(255, 189, 89, .4); }
+.badge.play { color: var(--green); border-color: rgba(94, 228, 154, .4); }
+.badge.ban { color: var(--red); border-color: rgba(255, 122, 138, .45); }
+.badge.allow { color: var(--violet); border-color: rgba(155, 140, 255, .45); }
+.av-wrap { position: relative; flex: none; line-height: 0; }
+.av-wrap .on { position: absolute; right: -2px; bottom: -2px; width: 12px; height: 12px; border-radius: 50%;
+  background: var(--green); border: 2px solid #1b1938; }
+svg.av { border-radius: 10px; display: block; }
+
+/* games */
+.games { display: flex; flex-direction: column; gap: 10px; }
+.game { padding: 12px 14px; border-radius: 12px; background: var(--panel2); border: 1px solid var(--line);
+  display: grid; grid-template-columns: auto 1fr auto; gap: 6px 14px; align-items: center; }
+.game .code { font: 600 15px var(--mono); letter-spacing: .06em; color: var(--candle); }
+.game.started .code { color: var(--green); }
+.game .who { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; grid-column: 1 / -1; }
+.slot { width: 30px; height: 30px; border-radius: 9px; border: 1.5px dashed var(--line2); }
+.chip { display: inline-flex; align-items: center; gap: 6px; padding: 3px 9px 3px 3px; border-radius: 999px;
+  background: rgba(255, 255, 255, .04); border: 1px solid var(--line); cursor: pointer; font-size: 12.5px; max-width: 100%; }
+.chip svg.av { border-radius: 50%; }
+.chip:hover { border-color: var(--line2); }
+.chip .mutual { color: var(--candle); }
+.empty { color: var(--faint); padding: 18px 4px; text-align: center; font-style: italic; }
+
+/* network */
+.net-wrap { position: relative; height: 520px; border-radius: 12px; overflow: hidden;
+  background: radial-gradient(ellipse at center, rgba(155, 140, 255, .08), transparent 70%); border: 1px solid var(--line); }
+#net { width: 100%; height: 100%; display: block; cursor: grab; touch-action: none; }
+#net.grabbing { cursor: grabbing; }
+#net .node { cursor: pointer; }
+#net .node text { fill: var(--text); font-size: 11px; paint-order: stroke; stroke: #0c0b1d; stroke-width: 3px; }
+#net .node.offline { opacity: .55; }
+#net .node.unknown text { fill: var(--faint); font-style: italic; }
+#net .node.sel .ring { stroke: var(--candle); stroke-width: 3; }
+#net line.mutual { stroke: rgba(255, 189, 89, .75); stroke-width: 2; }
+#net line.oneway { stroke: rgba(155, 140, 255, .55); stroke-width: 1.3; stroke-dasharray: 5 4; }
+#net line.played { stroke: rgba(108, 199, 255, .3); stroke-width: 1; }
+.legend { position: absolute; left: 12px; bottom: 10px; display: flex; gap: 16px; font-size: 12px; color: var(--dim);
+  background: rgba(12, 11, 29, .7); padding: 6px 12px; border-radius: 999px; flex-wrap: wrap; }
+.legend i { display: inline-block; width: 22px; height: 0; vertical-align: middle; margin-right: 6px; border-top: 2px solid; }
+.hint { position: absolute; right: 12px; bottom: 10px; font-size: 12px; color: var(--faint); }
+.toggle { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--dim); cursor: pointer; user-select: none; }
+.toggle input { accent-color: var(--violet); }
+
+/* tables */
+.search { background: rgba(0, 0, 0, .25); border: 1px solid var(--line); border-radius: 999px; padding: 6px 14px; width: 260px; outline: none; }
+.search:focus { border-color: var(--violet); }
+table { width: 100%; border-collapse: collapse; }
+th { text-align: left; font-weight: 500; color: var(--faint); font-size: 11.5px; text-transform: uppercase; letter-spacing: .08em;
+  padding: 6px 10px; border-bottom: 1px solid var(--line); white-space: nowrap; cursor: default; }
+th.sort { cursor: pointer; } th.sort:hover { color: var(--dim); }
+td { padding: 8px 10px; border-bottom: 1px solid rgba(160, 150, 255, .07); vertical-align: middle; }
+tbody tr.click { cursor: pointer; }
+tbody tr.click:hover td { background: rgba(155, 140, 255, .06); }
+td .nm { display: flex; align-items: center; gap: 10px; font-weight: 600; }
+td .aka { font-weight: 400; color: var(--faint); font-size: 12px; }
+.scroll { max-height: 520px; overflow: auto; }
+.tabs { display: flex; gap: 4px; }
+.tabs button { background: transparent; border: 1px solid transparent; border-radius: 999px; padding: 4px 12px; color: var(--dim); font-size: 12.5px; }
+.tabs button.cur { background: var(--panel2); border-color: var(--line2); color: var(--text); }
+.btn { background: rgba(255, 255, 255, .06); border: 1px solid var(--line2); border-radius: 8px; padding: 5px 12px; font-size: 12.5px; }
+.btn:hover { background: rgba(255, 255, 255, .12); }
+.btn.red { color: var(--red); border-color: rgba(255, 122, 138, .45); }
+.btn.green { color: var(--green); border-color: rgba(94, 228, 154, .4); }
+.btn.gold { color: var(--candle); border-color: rgba(255, 189, 89, .45); }
+.btns { display: flex; gap: 6px; flex-wrap: wrap; }
+
+/* activity */
+.feed { display: flex; flex-direction: column; max-height: 520px; overflow: auto; }
+.ev { display: grid; grid-template-columns: 64px 26px 1fr; gap: 8px; align-items: center; padding: 6px 4px;
+  border-bottom: 1px solid rgba(160, 150, 255, .06); }
+.ev .t { color: var(--faint); font-size: 12px; text-align: right; }
+.ev .k { width: 22px; height: 22px; border-radius: 7px; display: grid; place-items: center; font-size: 12px; }
+.ev .who { font-weight: 600; cursor: pointer; } .ev .who:hover { text-decoration: underline; }
+.k.arrived { background: rgba(94, 228, 154, .15); color: var(--green); }
+.k.left { background: rgba(160, 150, 255, .1); color: var(--faint); }
+.k.hosted { background: rgba(255, 189, 89, .15); color: var(--candle); }
+.k.joined { background: rgba(108, 199, 255, .15); color: var(--blue); }
+.k.started { background: rgba(94, 228, 154, .2); color: var(--green); }
+.k.refused { background: rgba(255, 122, 138, .15); color: var(--red); }
+.k.admin { background: rgba(155, 140, 255, .18); color: var(--violet); }
+
+/* drawer */
+.scrim { position: fixed; inset: 0; background: rgba(5, 5, 15, .5); opacity: 0; pointer-events: none; transition: opacity .2s; z-index: 10; }
+.scrim.open { opacity: 1; pointer-events: auto; }
+.drawer { position: fixed; top: 0; right: 0; bottom: 0; width: min(460px, 100vw); background: linear-gradient(180deg, #1c1a3c, #121027);
+  border-left: 1px solid var(--line2); z-index: 11; transform: translateX(100%); transition: transform .25s ease;
+  overflow: auto; padding: 22px 24px 40px; box-shadow: -20px 0 60px rgba(0, 0, 0, .5); }
+.drawer.open { transform: none; }
+.drawer .x { position: absolute; top: 14px; right: 14px; background: transparent; border: 0; font-size: 22px; color: var(--dim); }
+.drawer .top { display: flex; gap: 16px; align-items: center; margin-bottom: 16px; }
+.drawer .top svg.av { border-radius: 18px; box-shadow: 0 0 30px rgba(155, 140, 255, .3); }
+.drawer h3 { font: 600 24px/1.15 var(--serif); margin: 0 0 4px; word-break: break-word; }
+.drawer h4 { font-size: 11.5px; text-transform: uppercase; letter-spacing: .12em; color: var(--faint); margin: 20px 0 8px; font-weight: 500; }
+.kv { display: grid; grid-template-columns: 110px 1fr; gap: 6px 12px; font-size: 13px; }
+.kv .k { color: var(--faint); }
+.kv .v { word-break: break-all; }
+.chips { display: flex; gap: 6px; flex-wrap: wrap; }
+.notes { width: 100%; min-height: 70px; resize: vertical; background: rgba(0, 0, 0, .25); border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; outline: none; }
+.notes:focus { border-color: var(--violet); }
+.copy { background: transparent; border: 0; color: var(--faint); padding: 0 4px; font-size: 12px; }
+.copy:hover { color: var(--text); }
+
+/* confirm + toast */
+.modal { position: fixed; inset: 0; display: none; place-items: center; z-index: 20; background: rgba(5, 5, 15, .6); }
+.modal.open { display: grid; }
+.modal .box { background: #1d1a3d; border: 1px solid var(--line2); border-radius: 16px; padding: 22px 24px; width: min(420px, 92vw);
+  box-shadow: 0 30px 80px rgba(0, 0, 0, .6); }
+.modal .box p { margin: 0 0 18px; font-size: 15px; }
+.modal .btns { justify-content: flex-end; }
+.toast { position: fixed; left: 50%; bottom: 24px; transform: translate(-50%, 30px); opacity: 0; transition: all .25s; z-index: 30;
+  background: #26224d; border: 1px solid var(--line2); padding: 10px 18px; border-radius: 999px; box-shadow: 0 10px 30px rgba(0, 0, 0, .5); }
+.toast.show { transform: translate(-50%, 0); opacity: 1; }
+.banner { display: none; margin-bottom: 16px; padding: 12px 16px; border-radius: 12px; border: 1px solid rgba(255, 122, 138, .45);
+  background: rgba(255, 122, 138, .1); color: #ffd0d6; }
+.banner.show { display: block; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <div class="brand">
+      <svg class="moon" viewBox="0 0 64 64" aria-hidden="true">
+        <defs><radialGradient id="mg" cx="40%" cy="35%" r="70%"><stop offset="0" stop-color="#fffdf5"/><stop offset="1" stop-color="#cfc6ff"/></radialGradient></defs>
+        <path d="M44 8a26 26 0 1 0 12 40A22 22 0 0 1 44 8z" fill="url(#mg)"/>
+        <circle cx="24" cy="38" r="3" fill="#b9aef0" opacity=".6"/><circle cx="32" cy="48" r="2" fill="#b9aef0" opacity=".5"/>
+      </svg>
+      <div>
+        <h1>After Midnight</h1>
+        <div class="sub">Midnight Mansion HD · Lobby server</div>
+      </div>
+    </div>
+    <span class="pill live" id="conn"><span class="dot"></span><span id="conn-text">Connecting…</span></span>
+    <span class="switch" title="Turn away players who connect through a VPN, proxy or data centre">
+      VPN blocking <button id="vpn" aria-label="VPN blocking"></button>
+    </span>
+  </header>
+
+  <div class="banner" id="banner"></div>
+
+  <section class="grid tiles">
+    <div class="panel tile" style="--glow: rgba(94,228,154,.28)"><div class="label">Online now</div><div class="value" id="t-online">–</div><div class="note" id="t-online-n"></div></div>
+    <div class="panel tile" style="--glow: rgba(255,189,89,.25)"><div class="label">Games waiting</div><div class="value" id="t-wait">–</div><div class="note">for players to join</div></div>
+    <div class="panel tile" style="--glow: rgba(108,199,255,.25)"><div class="label">Games playing</div><div class="value" id="t-play">–</div><div class="note" id="t-play-n"></div></div>
+    <div class="panel tile"><div class="label">Games started</div><div class="value" id="t-started">–</div><div class="note">since the server started</div></div>
+    <div class="panel tile" style="--glow: rgba(243,238,255,.2)"><div class="label">Players known</div><div class="value" id="t-known">–</div><div class="note" id="t-known-n"></div></div>
+    <div class="panel tile" style="--glow: rgba(255,122,138,.25)"><div class="label">Turned away</div><div class="value" id="t-away">–</div><div class="note" id="t-away-n"></div></div>
+  </section>
+
+  <section class="panel row1">
+    <h2>Players online, last 24 hours <span class="right dim" id="chart-peak"></span></h2>
+    <svg class="chart" id="chart" preserveAspectRatio="none"></svg>
+  </section>
+
+  <section class="grid row2">
+    <div class="panel"><h2>Online now <span class="count" id="c-online">0</span></h2><div class="cards" id="online"></div></div>
+    <div class="panel"><h2>Games <span class="count" id="c-games">0</span></h2><div class="games" id="games"></div></div>
+  </section>
+
+  <section class="panel row1">
+    <h2>Friends network <span class="count" id="c-net">0</span>
+      <span class="right">
+        <label class="toggle"><input type="checkbox" id="show-played"> who played together</label>
+        <label class="toggle"><input type="checkbox" id="show-alone"> players with no friends</label>
+        <button class="btn" id="relayout">Shake</button>
+      </span>
+    </h2>
+    <div class="net-wrap">
+      <svg id="net"><g id="net-view"><g id="net-edges"></g><g id="net-nodes"></g></g></svg>
+      <div class="legend"><span><i style="border-color: rgba(255,189,89,.8)"></i>friends both ways</span>
+        <span><i style="border-color: rgba(155,140,255,.7); border-top-style: dashed"></i>added (not back yet)</span>
+        <span><i style="border-color: rgba(108,199,255,.5)"></i>played together</span>
+        <span><span class="dot" style="display:inline-block; vertical-align:middle; margin-right:6px"></span>online</span></div>
+      <div class="hint">Drag to move · scroll to zoom · click a player</div>
+    </div>
+  </section>
+
+  <section class="panel row1">
+    <h2>Player book <span class="count" id="c-book">0</span>
+      <span class="right"><input class="search" id="search" placeholder="Search name, ID, address, computer…" autocomplete="off"></span></h2>
+    <div class="scroll"><table>
+      <thead><tr id="book-head"></tr></thead>
+      <tbody id="book"></tbody>
+    </table></div>
+  </section>
+
+  <section class="grid row2">
+    <div class="panel"><h2>Activity <span class="right dim" style="font-size:12px">since the server started</span></h2><div class="feed" id="feed"></div></div>
+    <div class="panel">
+      <h2>Moderation
+        <span class="right tabs" id="mod-tabs">
+          <button data-t="away" class="cur">Turned away</button><button data-t="bans">Banned</button><button data-t="allowed">Let in</button>
+        </span></h2>
+      <div class="dim" id="mod-help" style="font-size:12.5px; margin: -4px 0 10px"></div>
+      <div class="scroll"><table><tbody id="mod"></tbody></table></div>
+    </div>
+  </section>
+</main>
+
+<div class="scrim" id="scrim"></div>
+<aside class="drawer" id="drawer"><button class="x" id="close" aria-label="Close">×</button><div id="drawer-body"></div></aside>
+<div class="modal" id="modal"><div class="box"><p id="modal-q"></p><div class="btns"><button class="btn" id="modal-no">Cancel</button><button class="btn red" id="modal-yes">Yes</button></div></div></div>
+<div class="toast" id="toast"></div>
+
+<script>
+"use strict";
+// ---------------------------------------------------------------------------------------------
+// Helpers
+
+const $ = (id) => document.getElementById(id);
+const SVGNS = "http://www.w3.org/2000/svg";
+
+function h(tag, attrs, ...kids) {
+  const el = document.createElement(tag);
+  return fill(el, attrs, kids);
+}
+function s(tag, attrs, ...kids) {
+  const el = document.createElementNS(SVGNS, tag);
+  return fill(el, attrs, kids);
+}
+function fill(el, attrs, kids) {
+  for (const k in attrs || {}) {
+    const v = attrs[k];
+    if (v == null || v === false) continue;
+    if (k === "class") el.setAttribute("class", v);
+    else if (k.startsWith("on")) el.addEventListener(k.slice(2), v);
+    else el.setAttribute(k, v);
+  }
+  for (const kid of kids.flat()) {
+    if (kid == null || kid === false) continue;
+    el.append(kid instanceof Node ? kid : String(kid));   // text, never HTML
+  }
+  return el;
+}
+
+function ago(sec) {
+  sec = Math.max(0, Math.floor(sec));
+  if (sec < 60) return sec + "s";
+  if (sec < 3600) return Math.floor(sec / 60) + "m";
+  if (sec < 86400) return Math.floor(sec / 3600) + "h " + Math.floor(sec % 3600 / 60) + "m";
+  const d = Math.floor(sec / 86400);
+  return d < 60 ? d + (d === 1 ? " day" : " days") : Math.floor(d / 30) + " months";
+}
+function when(t) { return D ? ago(D.now - t) + " ago" : ""; }
+function stamp(t) {
+  const d = new Date(t * 1000), today = new Date();
+  const time = d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  return d.toDateString() === today.toDateString() ? time : d.toLocaleDateString([], { month: "short", day: "numeric" }) + " " + time;
+}
+let regionNames = null;
+try { regionNames = new Intl.DisplayNames(["en"], { type: "region" }); } catch (e) {}
+function flag(cc) {
+  if (!cc || !/^[A-Za-z]{2}$/.test(cc)) return "";
+  return String.fromCodePoint(...[...cc.toUpperCase()].map(c => 0x1F1E6 + c.charCodeAt(0) - 65));
+}
+function country(cc) {
+  if (!cc) return "";
+  let name = cc;
+  try { name = regionNames ? regionNames.of(cc.toUpperCase()) : cc; } catch (e) {}
+  return flag(cc) + " " + name;
+}
+
+function hash(str) {
+  let x = 2166136261;
+  for (let i = 0; i < str.length; i++) { x ^= str.charCodeAt(i); x = Math.imul(x, 16777619); }
+  x ^= x >>> 13; x = Math.imul(x, 0x5bd1e995); x ^= x >>> 15;
+  return x >>> 0;
+}
+
+// Each player's picture, made from their player ID: the same ID always gives the same face.
+// A little ghost in the player's own colour, with a pattern of its own on its sheet.
+function avatar(id, size) {
+  const n = hash(id || "?"), m = hash((id || "?") + "*");
+  const hue = n % 360, hue2 = (hue + 40 + (m % 80)) % 360;
+  const bg = `hsl(${hue2} 40% 17%)`, body = `hsl(${hue} 85% 78%)`, shade = `hsl(${hue} 55% 58%)`;
+  const el = s("svg", { class: "av", viewBox: "0 0 40 40", width: size, height: size });
+  el.append(s("rect", { width: 40, height: 40, fill: bg }));
+  el.append(s("circle", { cx: 32, cy: 8, r: 3 + (m % 3), fill: `hsl(${hue2} 60% 85%)`, opacity: .35 }));
+  const wob = 3 + (n >>> 9) % 3, w = 24 / wob;      // the hem: 3-5 waves
+  const tilt = ((n >>> 12) % 7) - 3;
+  const g = s("g", { transform: `rotate(${tilt} 20 22)` });
+  let d = "M8 31 V19 a12 12 0 0 1 24 0 V31";
+  for (let i = 0; i < wob; i++) d += ` q${(-w / 2).toFixed(2)} ${i % 2 ? -3.5 : 3.5} ${(-w).toFixed(2)} 0`;
+  g.append(s("path", { d: d + " Z", fill: body }));
+  // the pattern on the sheet: a few spots, mirrored
+  for (let i = 0; i < 6; i++) {
+    if (!((m >>> i) & 1)) continue;
+    const x = 12 + (i % 3) * 3, y = 24 + Math.floor(i / 3) * 4;
+    g.append(s("circle", { cx: x, cy: y, r: 1.2, fill: shade }));
+    g.append(s("circle", { cx: 40 - x, cy: y, r: 1.2, fill: shade }));
+  }
+  // eyes and mouth
+  const eye = (n >>> 16) % 3, ey = 18 + ((n >>> 18) % 2);
+  if (eye === 0) { g.append(s("circle", { cx: 16, cy: ey, r: 2.2, fill: "#16132e" }), s("circle", { cx: 24, cy: ey, r: 2.2, fill: "#16132e" })); }
+  else if (eye === 1) { g.append(s("ellipse", { cx: 16, cy: ey, rx: 1.7, ry: 2.8, fill: "#16132e" }), s("ellipse", { cx: 24, cy: ey, rx: 1.7, ry: 2.8, fill: "#16132e" })); }
+  else { g.append(s("path", { d: `M13.5 ${ey} q2.5 -3 5 0 M21.5 ${ey} q2.5 -3 5 0`, stroke: "#16132e", "stroke-width": 1.8, fill: "none", "stroke-linecap": "round" })); }
+  const mouth = (n >>> 20) % 3;
+  if (mouth === 0) g.append(s("ellipse", { cx: 20, cy: ey + 6, rx: 2, ry: 2.6, fill: "#16132e" }));
+  else if (mouth === 1) g.append(s("path", { d: `M17 ${ey + 5} q3 3 6 0`, stroke: "#16132e", "stroke-width": 1.6, fill: "none", "stroke-linecap": "round" }));
+  else g.append(s("path", { d: `M17 ${ey + 6} h6`, stroke: "#16132e", "stroke-width": 1.6, "stroke-linecap": "round" }));
+  if ((n >>> 22) % 2) g.append(s("circle", { cx: 13, cy: ey + 4, r: 1.6, fill: `hsl(${(hue + 330) % 360} 90% 70%)`, opacity: .55 }),
+                               s("circle", { cx: 27, cy: ey + 4, r: 1.6, fill: `hsl(${(hue + 330) % 360} 90% 70%)`, opacity: .55 }));
+  el.append(g);
+  return el;
+}
+
+function avatarWithDot(id, size, online) {
+  return h("span", { class: "av-wrap" }, avatar(id, size), online ? h("span", { class: "on" }) : null);
+}
+
+function toast(text) {
+  const t = $("toast");
+  t.textContent = text;
+  t.classList.add("show");
+  clearTimeout(toast.timer);
+  toast.timer = setTimeout(() => t.classList.remove("show"), 3500);
+}
+
+function confirmThen(question, yes, action) {
+  $("modal-q").textContent = question;
+  $("modal-yes").textContent = yes;
+  $("modal").classList.add("open");
+  const done = (go) => {
+    $("modal").classList.remove("open");
+    $("modal-yes").onclick = $("modal-no").onclick = null;
+    if (go) action();
+  };
+  $("modal-yes").onclick = () => done(true);
+  $("modal-no").onclick = () => done(false);
+}
+
+async function admin(req, quiet) {
+  try {
+    const r = await fetch("/api/admin", { method: "POST", headers: { "Content-Type": "application/json", "X-MMHD": "1" },
+                                          body: JSON.stringify(req) });
+    const reply = await r.json();
+    if (!quiet || !reply.ok) toast(reply.msg || (reply.ok ? "Done." : "That didn't work."));
+  } catch (e) {
+    toast("Couldn't reach the server.");
+  }
+  refresh();
+}
+
+// ---------------------------------------------------------------------------------------------
+// The data
+
+let D = null;               // the latest /api/dashboard
+let book = new Map();       // id -> player book entry
+let onlineRows = new Map(); // id -> row of who's connected
+let addedBy = new Map();    // id -> [ids of players who list them as a friend]
+let banned = (p) => D && D.bans.some(b => (b.id && b.id === p.id) || (b.ip && p.ip && b.ip === p.ip));
+let allowed = (p) => D && D.allowed.some(a => (a.id && a.id === p.id) || (a.ip && p.ip && a.ip === p.ip));
+const nameOf = (id) => (book.get(id) || onlineRows.get(id) || {}).name || "";
+
+async function refresh() {
+  let data;
+  try {
+    const r = await fetch("/api/dashboard", { cache: "no-store" });
+    if (!r.ok) throw new Error(r.status);
+    data = await r.json();
+  } catch (e) {
+    $("conn").classList.remove("live");
+    $("conn").querySelector(".dot").className = "dot off";
+    $("conn-text").textContent = "Can't reach the server";
+    $("banner").textContent = "The dashboard can't reach the lobby server. Is the Midnight Mansion Dashboard window still open on the Mac? " +
+      "If the server stopped, the Midnight Mansion Server shortcut says why.";
+    $("banner").classList.add("show");
+    return;
+  }
+  $("banner").classList.remove("show");
+  $("conn").classList.add("live");
+  $("conn").querySelector(".dot").className = "dot";
+  $("conn-text").textContent = "Live · up " + ago(data.uptime);
+  D = data;
+  book = new Map(D.book.map(p => [p.id, p]));
+  onlineRows = new Map(D.players.map(p => [p.id, p]));
+  addedBy = new Map();
+  for (const p of D.book) for (const f of p.friends || []) {
+    if (!addedBy.has(f)) addedBy.set(f, []);
+    addedBy.get(f).push(p.id);
+  }
+  render();
+}
+
+function isMutual(a, b) {
+  const pa = book.get(a), pb = book.get(b);
+  return !!(pa && pb && (pa.friends || []).includes(b) && (pb.friends || []).includes(a));
+}
+
+// ---------------------------------------------------------------------------------------------
+// Drawing it
+
+function render() {
+  const vpnOn = !!D.settings.block_vpns;
+  $("vpn").className = vpnOn ? "on" : "";
+  $("t-online").textContent = D.players.length;
+  $("t-online-n").textContent = D.connections + (D.connections === 1 ? " connection" : " connections");
+  $("t-wait").textContent = D.games.filter(g => !g.started).length;
+  const playing = D.games.filter(g => g.started);
+  $("t-play").textContent = playing.length;
+  $("t-play-n").textContent = playing.reduce((n, g) => n + g.players, 0) + " players in them";
+  $("t-started").textContent = D.games_started;
+  $("t-known").textContent = D.book.length;
+  const day = D.book.filter(p => D.now - p.last < 86400).length;
+  $("t-known-n").textContent = day + " seen today";
+  $("t-away").textContent = D.turned_away.length;
+  $("t-away-n").textContent = "VPN lists: " + D.vpn_ranges.toLocaleString() + " ranges";
+
+  renderChart();
+  renderOnline();
+  renderGames();
+  renderNetwork();
+  renderBook();
+  renderFeed();
+  renderMod();
+  if (drawerId) renderDrawer(false);
+}
+
+function renderChart() {
+  const svg = $("chart");
+  const W = svg.clientWidth || 1000, H = 150, pad = 22;
+  svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
+  svg.replaceChildren();
+  const pts = D.history.slice();
+  pts.push([D.now, D.players.length, 0, 0]);
+  const t0 = D.now - 86400;
+  const max = Math.max(4, ...pts.map(p => p[1]));
+  const X = (t) => pad + (W - pad * 2) * Math.max(0, (t - t0) / 86400);
+  const Y = (v) => H - pad - (H - pad * 2) * v / max;
+  const defs = s("defs", {}, s("linearGradient", { id: "cg", x1: 0, y1: 0, x2: 0, y2: 1 },
+    s("stop", { offset: 0, "stop-color": "#9b8cff", "stop-opacity": .55 }), s("stop", { offset: 1, "stop-color": "#9b8cff", "stop-opacity": 0 })));
+  svg.append(defs);
+  for (let i = 0; i <= 4; i++) {          // grid lines
+    const v = Math.round(max * i / 4), y = Y(max * i / 4);
+    svg.append(s("line", { x1: pad, x2: W - pad, y1: y, y2: y, stroke: "rgba(160,150,255,.08)" }));
+    if (i) svg.append(s("text", { x: 2, y: y + 4 }, v));
+  }
+  for (let hr = 0; hr <= 24; hr += 6) {
+    const t = t0 + hr * 3600;
+    svg.append(s("text", { x: X(t) - (hr === 24 ? 18 : hr ? 14 : 0), y: H - 4 }, hr === 24 ? "now" : stamp(t).replace(/^.* (\d)/, "$1")));
+  }
+  const vis = pts.filter(p => p[0] >= t0);
+  if (vis.length < 2) {
+    svg.append(s("text", { x: W / 2 - 110, y: H / 2 }, "The graph fills in as the server runs (a point a minute)."));
+  } else {
+    let line = "";
+    vis.forEach((p, i) => { line += (i ? "L" : "M") + X(p[0]).toFixed(1) + " " + Y(p[1]).toFixed(1); });
+    const area = line + `L${X(vis[vis.length - 1][0]).toFixed(1)} ${H - pad}L${X(vis[0][0]).toFixed(1)} ${H - pad}Z`;
+    svg.append(s("path", { d: area, fill: "url(#cg)" }));
+    svg.append(s("path", { d: line, fill: "none", stroke: "#b9aeff", "stroke-width": 2, "stroke-linejoin": "round" }));
+    const last = vis[vis.length - 1];
+    svg.append(s("circle", { cx: X(last[0]), cy: Y(last[1]), r: 4, fill: "#5ee49a" }));
+  }
+  const peak = vis.reduce((m, p) => p[1] > m[1] ? p : m, [0, 0]);
+  $("chart-peak").textContent = peak[1] ? `peak ${peak[1]} at ${stamp(peak[0])}` : "";
+}
+
+function doingBadge(doing) {
+  const cls = doing.startsWith("hosting") ? "host" : doing.startsWith("playing") || doing.startsWith("joined") ? "play" : "lobby";
+  return h("span", { class: "badge " + cls }, doing);
+}
+
+function renderOnline() {
+  const box = $("online");
+  $("c-online").textContent = D.players.length;
+  box.replaceChildren();
+  if (!D.players.length) { box.append(h("div", { class: "empty" }, "Nobody is connected right now.")); return; }
+  for (const p of D.players) {
+    const b = book.get(p.id) || {};
+    const friends = (b.friends || []).length;
+    const onFriends = (b.friends || []).filter(f => onlineRows.has(f)).length;
+    box.append(h("div", { class: "card", onclick: () => openDrawer(p.id) },
+      avatarWithDot(p.id, 46, true),
+      h("div", { class: "info" },
+        h("div", { class: "name" }, p.name),
+        h("div", { class: "meta mono" }, p.id),
+        h("div", { class: "meta" }, [country(p.country), p.ip].filter(Boolean).join(" · ")),
+        h("div", { class: "meta", style: "margin-top:4px; display:flex; gap:4px 6px; align-items:center; flex-wrap:wrap; white-space:normal" }, doingBadge(p.doing),
+          h("span", {}, "on " + ago(D.now - p.since)),
+          friends ? h("span", {}, "· " + friends + (friends === 1 ? " friend" : " friends") + (onFriends ? ` (${onFriends} on)` : "")) : null))));
+  }
+}
+
+function personChip(id, name, extra) {
+  return h("span", { class: "chip", onclick: (e) => { e.stopPropagation(); openDrawer(id); } },
+    avatar(id, 22), h("span", {}, name || nameOf(id) || id), extra || null);
+}
+
+function renderGames() {
+  const box = $("games");
+  $("c-games").textContent = D.games.length;
+  box.replaceChildren();
+  if (!D.games.length) { box.append(h("div", { class: "empty" }, "No games right now.")); return; }
+  for (const g of D.games) {
+    const who = h("div", { class: "who" }, personChip(g.host.id, g.host.name, h("span", { class: "faint" }, "host")));
+    for (const guest of g.guests) who.append(personChip(guest.id, guest.name));
+    for (let i = g.players; i < 4 && !g.started; i++) who.append(h("span", { class: "slot", title: "a free place" }));
+    box.append(h("div", { class: "game" + (g.started ? " started" : "") },
+      h("span", { class: "code" }, g.code),
+      h("span", { class: "dim" }, g.mode + " · " + (g.public ? "public" : "private, friends only")),
+      h("span", { class: "badge " + (g.started ? "play" : "host") }, g.started ? `playing · ${ago(g.age)}` : `waiting · ${g.players} of 4`),
+      who));
+  }
+}
+
+// ---------------------------------------------------------------------------------------------
+// The friends network: a little physics simulation, kept between refreshes
+
+const net = { nodes: new Map(), edges: [], key: "", alpha: 0, view: { x: 0, y: 0, k: 1 }, sel: null };
+
+function renderNetwork() {
+  const showPlayed = $("show-played").checked, showAlone = $("show-alone").checked;
+  const ids = new Set(), edges = new Map();
+  for (const p of D.book) {
+    for (const f of p.friends || []) {
+      const k = p.id < f ? p.id + "|" + f : f + "|" + p.id;
+      const e = edges.get(k);
+      if (e) e.kind = "mutual";
+      else edges.set(k, { a: p.id, b: f, kind: "oneway" });
+      ids.add(p.id); ids.add(f);
+    }
+  }
+  if (showPlayed) for (const p of D.book) for (const o in p.played || {}) {
+    const k = p.id < o ? p.id + "|" + o : o + "|" + p.id;
+    if (!edges.has(k)) { edges.set(k, { a: p.id, b: o, kind: "played" }); ids.add(p.id); ids.add(o); }
+  }
+  for (const id of onlineRows.keys()) ids.add(id);
+  if (showAlone) for (const p of D.book) ids.add(p.id);
+      // a very big book: the most recently seen, and everyone online
+  let list = [...ids];
+  if (list.length > 400) {
+    list.sort((a, b) => (onlineRows.has(b) - onlineRows.has(a)) || ((book.get(b) || {}).last || 0) - ((book.get(a) || {}).last || 0));
+    list = list.slice(0, 400);
+  }
+  const keep = new Set(list);
+  const edgeList = [...edges.values()].filter(e => keep.has(e.a) && keep.has(e.b));
+  $("c-net").textContent = list.length;
+
+  const key = list.slice().sort().join(",") + "#" + edgeList.map(e => e.a + e.b + e.kind).sort().join(",");
+  const svg = $("net"), W = svg.clientWidth || 1000, H = svg.clientHeight || 520;
+  const changed = key !== net.key;
+  for (const id of [...net.nodes.keys()]) if (!keep.has(id)) { net.nodes.get(id).el.remove(); net.nodes.delete(id); }
+  for (const id of list) {
+    let n = net.nodes.get(id);
+    if (!n) {
+          // next to a friend already placed, if there is one
+      const near = edgeList.map(e => e.a === id ? e.b : e.b === id ? e.a : null).map(x => x && net.nodes.get(x)).find(Boolean);
+      const a = Math.random() * Math.PI * 2, r = near ? 40 : 60 + Math.random() * Math.min(W, H) * .3;
+      n = { id, x: (near ? near.x : W / 2) + Math.cos(a) * r, y: (near ? near.y : H / 2) + Math.sin(a) * r, vx: 0, vy: 0, fixed: false };
+      n.el = s("g", { class: "node" });
+      n.el.addEventListener("pointerdown", (e) => startDrag(e, n));
+      net.nodes.set(id, n);
+      $("net-nodes").append(n.el);
+    }
+    const p = book.get(id), on = onlineRows.has(id), r = 13 + Math.min(9, (p && p.friends ? p.friends.length : 0) * 1.5);
+    const sig = [on, p ? p.name : "", r, net.sel === id].join("|");
+    if (n.sig !== sig) {        // redraw the node only when it changed
+      n.sig = sig; n.r = r;
+      n.el.replaceChildren();
+      n.el.setAttribute("class", "node" + (on ? "" : " offline") + (p ? "" : " unknown") + (net.sel === id ? " sel" : ""));
+      if (on) n.el.append(s("circle", { r: r + 5, fill: "rgba(94,228,154,.18)", stroke: "rgba(94,228,154,.7)", "stroke-width": 1.5 }));
+      const clip = "c" + hash(id).toString(36);
+      n.el.append(s("clipPath", { id: clip }, s("circle", { r })));
+      const av = avatar(id, r * 2);
+      av.setAttribute("x", -r); av.setAttribute("y", -r);
+      n.el.append(s("g", { "clip-path": `url(#${clip})` }, av));
+      n.el.append(s("circle", { class: "ring", r, fill: "none", stroke: on ? "#5ee49a" : "rgba(200,190,255,.4)", "stroke-width": 1.5 }));
+      n.el.append(s("text", { y: r + 14, "text-anchor": "middle" }, p ? p.name : id));
+    }
+  }
+  net.edges = edgeList;
+  const eg = $("net-edges");
+  if (changed) {
+    eg.replaceChildren();
+    for (const e of edgeList) { e.el = s("line", { class: e.kind }); eg.append(e.el); }
+    net.key = key;
+    net.alpha = Math.max(net.alpha, .8);
+    if (!net.running) tick();
+  }
+  draw();
+}
+
+function tick() {
+  net.running = true;
+  const nodes = [...net.nodes.values()], svg = $("net");
+  const W = svg.clientWidth || 1000, H = svg.clientHeight || 520, cx = W / 2, cy = H / 2;
+  const a = net.alpha;
+  for (let i = 0; i < nodes.length; i++) {        // everyone pushes everyone away
+    const p = nodes[i];
+    for (let j = i + 1; j < nodes.length; j++) {
+      const q = nodes[j];
+      let dx = p.x - q.x, dy = p.y - q.y, d2 = dx * dx + dy * dy;
+      if (d2 < 1) { dx = Math.random() - .5; dy = Math.random() - .5; d2 = 1; }
+      if (d2 > 90000) continue;
+      const f = 1400 * a / d2;
+      p.vx += dx * f; p.vy += dy * f; q.vx -= dx * f; q.vy -= dy * f;
+    }
+  }
+  for (const e of net.edges) {                    // friends pull together
+    const p = net.nodes.get(e.a), q = net.nodes.get(e.b);
+    if (!p || !q) continue;
+    const dx = q.x - p.x, dy = q.y - p.y, d = Math.sqrt(dx * dx + dy * dy) || 1;
+    const rest = e.kind === "played" ? 130 : 95, k = (e.kind === "played" ? .01 : .03) * a;
+    const f = (d - rest) * k / d;
+    p.vx += dx * f; p.vy += dy * f; q.vx -= dx * f; q.vy -= dy * f;
+  }
+  for (const n of nodes) {                        // and towards the middle
+    n.vx += (cx - n.x) * .004 * a; n.vy += (cy - n.y) * .004 * a;
+    if (n.fixed) { n.vx = n.vy = 0; continue; }
+    n.vx *= .82; n.vy *= .82;
+    n.x += Math.max(-20, Math.min(20, n.vx)); n.y += Math.max(-20, Math.min(20, n.vy));
+    n.x = Math.max(30, Math.min(W - 30, n.x)); n.y = Math.max(30, Math.min(H - 40, n.y));     // stay in the box
+  }
+  net.alpha *= .985;
+  draw();
+  if (net.alpha > .02 || net.dragging) requestAnimationFrame(tick);
+  else net.running = false;
+}
+
+function draw() {
+  for (const n of net.nodes.values()) n.el.setAttribute("transform", `translate(${n.x.toFixed(1)},${n.y.toFixed(1)})`);
+  for (const e of net.edges) {
+    const p = net.nodes.get(e.a), q = net.nodes.get(e.b);
+    if (!p || !q || !e.el) continue;
+    e.el.setAttribute("x1", p.x.toFixed(1)); e.el.setAttribute("y1", p.y.toFixed(1));
+    e.el.setAttribute("x2", q.x.toFixed(1)); e.el.setAttribute("y2", q.y.toFixed(1));
+  }
+  const v = net.view;
+  $("net-view").setAttribute("transform", `translate(${v.x},${v.y}) scale(${v.k})`);
+}
+
+function toGraph(e) {
+  const r = $("net").getBoundingClientRect(), v = net.view;
+  return { x: (e.clientX - r.left - v.x) / v.k, y: (e.clientY - r.top - v.y) / v.k };
+}
+
+function startDrag(e, n) {
+  e.stopPropagation();
+  const start = toGraph(e), sx = e.clientX, sy = e.clientY, ox = n.x, oy = n.y;
+  let moved = false;
+  n.fixed = true; net.dragging = true;
+  $("net").classList.add("grabbing");
+  $("net").setPointerCapture(e.pointerId);
+  const move = (ev) => {
+    if (Math.abs(ev.clientX - sx) + Math.abs(ev.clientY - sy) > 4) moved = true;
+    const p = toGraph(ev);
+    n.x = ox + p.x - start.x; n.y = oy + p.y - start.y;
+    net.alpha = Math.max(net.alpha, .3);
+    if (!net.running) tick();
+  };
+  const up = () => {
+    $("net").removeEventListener("pointermove", move);
+    $("net").removeEventListener("pointerup", up);
+    $("net").classList.remove("grabbing");
+    n.fixed = false; net.dragging = false;
+    if (!moved) openDrawer(n.id);
+  };
+  $("net").addEventListener("pointermove", move);
+  $("net").addEventListener("pointerup", up);
+}
+
+$("net").addEventListener("pointerdown", (e) => {     // pan
+  const sx = e.clientX, sy = e.clientY, ox = net.view.x, oy = net.view.y;
+  $("net").classList.add("grabbing");
+  $("net").setPointerCapture(e.pointerId);
+  const move = (ev) => { net.view.x = ox + ev.clientX - sx; net.view.y = oy + ev.clientY - sy; draw(); };
+  const up = () => { $("net").removeEventListener("pointermove", move); $("net").removeEventListener("pointerup", up); $("net").classList.remove("grabbing"); };
+  $("net").addEventListener("pointermove", move);
+  $("net").addEventListener("pointerup", up);
+});
+$("net").addEventListener("wheel", (e) => {         // zoom where the pointer is
+  e.preventDefault();
+  const r = $("net").getBoundingClientRect(), v = net.view;
+  const k = Math.max(.25, Math.min(4, v.k * Math.exp(-e.deltaY * .0015)));
+  const mx = e.clientX - r.left, my = e.clientY - r.top;
+  v.x = mx - (mx - v.x) * k / v.k; v.y = my - (my - v.y) * k / v.k; v.k = k;
+  draw();
+}, { passive: false });
+$("relayout").onclick = () => {
+  for (const n of net.nodes.values()) { n.vx += (Math.random() - .5) * 40; n.vy += (Math.random() - .5) * 40; }
+  net.view = { x: 0, y: 0, k: 1 };
+  net.alpha = 1;
+  if (!net.running) tick();
+};
+$("show-played").onchange = $("show-alone").onchange = () => D && renderNetwork();
+
+// ---------------------------------------------------------------------------------------------
+// The player book
+
+const columns = [
+  { key: "name", label: "Player", sort: (p) => (p.name || "").toLowerCase() },
+  { key: "id", label: "Player ID", sort: (p) => p.id },
+  { key: "machine", label: "Computer", sort: (p) => p.machine || "~" },
+  { key: "where", label: "Address", sort: (p) => p.ip || "~" },
+  { key: "friends", label: "Friends", sort: (p) => -(p.friends || []).length },
+  { key: "games", label: "Games", sort: (p) => -(p.games || 0) },
+  { key: "last", label: "Last seen", sort: (p) => (onlineRows.has(p.id) ? -1e12 : 0) - p.last },
+  { key: "first", label: "First seen", sort: (p) => -p.first },
+];
+let sortKey = "last", sortDir = 1;
+
+function renderBook() {
+  const head = $("book-head");
+  if (!head.children.length) {
+    for (const c of columns) head.append(h("th", { class: "sort", onclick: () => { sortDir = sortKey === c.key ? -sortDir : 1; sortKey = c.key; renderBook(); } }, c.label));
+  }
+  [...head.children].forEach((th, i) => th.textContent = columns[i].label + (columns[i].key === sortKey ? (sortDir > 0 ? " ↓" : " ↑") : ""));
+  const q = $("search").value.trim().toLowerCase();
+  let rows = D.book.filter(p => !q || [p.name, ...(p.names || []), p.id, p.ip, p.machine, p.country, p.note].some(x => x && String(x).toLowerCase().includes(q)));
+  const col = columns.find(c => c.key === sortKey);
+  rows.sort((a, b) => { const x = col.sort(a), y = col.sort(b); return (x < y ? -1 : x > y ? 1 : 0) * sortDir; });
+  $("c-book").textContent = D.book.length;
+  const body = $("book");
+  body.replaceChildren();
+  if (!rows.length) {
+    body.append(h("tr", {}, h("td", { colspan: columns.length, class: "empty" }, D.book.length ? "Nobody matches." : "Players appear here once they've connected.")));
+    return;
+  }
+  for (const p of rows.slice(0, 500)) {
+    const on = onlineRows.has(p.id), others = (p.names || []).filter(n => n !== p.name);
+    const tags = [];
+    if (banned(p)) tags.push(h("span", { class: "badge ban" }, "banned"));
+    if (allowed(p)) tags.push(h("span", { class: "badge allow" }, "let in"));
+    body.append(h("tr", { class: "click", onclick: () => openDrawer(p.id) },
+      h("td", {}, h("div", { class: "nm" }, avatarWithDot(p.id, 30, on),
+        h("div", {}, h("div", {}, p.name || "?", " ", ...tags), others.length ? h("div", { class: "aka" }, "also " + others.slice(-3).join(", ")) : null))),
+      h("td", { class: "mono" }, p.id),
+      h("td", { class: "mono dim" }, p.machine || "–"),
+      h("td", {}, h("div", { class: "mono" }, p.ip || "–"), h("div", { class: "faint", style: "font-size:12px" }, country(p.country))),
+      h("td", {}, String((p.friends || []).length)),
+      h("td", {}, String(p.games || 0)),
+      h("td", {}, on ? h("span", { class: "badge play" }, "online now") : when(p.last)),
+      h("td", { class: "dim" }, stamp(p.first))));
+  }
+}
+$("search").oninput = () => D && renderBook();
+
+// ---------------------------------------------------------------------------------------------
+// Activity and moderation
+
+const eventIcons = { arrived: "●", left: "○", hosted: "★", joined: "→", started: "▶", refused: "✕", admin: "⚑" };
+
+function renderFeed() {
+  const box = $("feed");
+  box.replaceChildren();
+  if (!D.events.length) { box.append(h("div", { class: "empty" }, "Nothing has happened yet.")); return; }
+  for (const e of D.events.slice(0, 200)) {
+    box.append(h("div", { class: "ev" },
+      h("span", { class: "t", title: new Date(e.when * 1000).toLocaleString() }, stamp(e.when)),
+      h("span", { class: "k " + e.kind }, eventIcons[e.kind] || "•"),
+      h("span", {}, e.id && book.has(e.id) ? h("span", { class: "who", onclick: () => openDrawer(e.id) }, e.name || e.id) : h("b", {}, e.name || "Someone"),
+        " ", h("span", { class: "dim" }, e.text))));
+  }
+}
+
+let modTab = "away";
+const modHelp = {
+  away: "Players the server refused lately (banned, or using a VPN). Newest first.",
+  bans: "Banned players can't use this server (blocked by address and by player ID).",
+  allowed: "Let in even though the VPN check flags them (for when it's wrong).",
+};
+for (const b of $("mod-tabs").children) b.onclick = () => {
+  modTab = b.dataset.t;
+  for (const x of $("mod-tabs").children) x.classList.toggle("cur", x === b);
+  renderMod();
+};
+
+function renderMod() {
+  $("mod-help").textContent = modHelp[modTab];
+  const body = $("mod");
+  body.replaceChildren();
+  const rows = modTab === "away" ? D.turned_away : modTab === "bans" ? D.bans : D.allowed;
+  if (!rows.length) { body.append(h("tr", {}, h("td", { class: "empty" }, "Nobody."))); return; }
+  for (const r of rows) {
+    const who = { id: r.id || undefined, ip: r.ip || undefined, name: r.name };
+    let buttons;
+    if (modTab === "away") {
+      buttons = [
+        h("button", { class: "btn green", onclick: () => confirmThen(`Let ${r.name || r.ip} in, even if they look like a VPN?`, "Let in", () => admin({ op: "allow", ...who })) }, "Let in"),
+        h("button", { class: "btn red", onclick: () => confirmThen(`Ban ${r.name || r.ip}? They won't be able to use this server.`, "Ban", () => admin({ op: "ban", ...who, reason: "from the dashboard" })) }, "Ban")];
+    } else if (modTab === "bans") {
+      buttons = [h("button", { class: "btn gold", onclick: () => confirmThen(`Unban ${r.name || r.ip || r.id}?`, "Unban", () => admin({ op: "unban", ...who })) }, "Unban")];
+    } else {
+      buttons = [h("button", { class: "btn", onclick: () => confirmThen(`Put ${r.name || r.ip || r.id} through the VPN check again?`, "Yes", () => admin({ op: "unallow", ...who })) }, "Check again")];
+    }
+    body.append(h("tr", {},
+      h("td", {}, h("div", { class: "nm" }, r.id ? avatar(r.id, 28) : null,
+        h("div", {}, r.id && book.has(r.id) ? h("span", { class: "who", style: "cursor:pointer", onclick: () => openDrawer(r.id) }, r.name || "?") : (r.name || "?"),
+          h("div", { class: "aka mono" }, [r.id, r.ip].filter(Boolean).join(" · "))))),
+      h("td", { class: "dim" }, r.why || r.reason || "", r.country ? " " + flag(r.country) : ""),
+      h("td", { class: "faint", style: "white-space:nowrap" }, r.when ? when(r.when) : ""),
+      h("td", {}, h("div", { class: "btns", style: "justify-content:flex-end" }, buttons))));
+  }
+}
+
+$("vpn").onclick = () => {
+  const on = !D.settings.block_vpns;
+  confirmThen(on ? "Turn VPN blocking on? Players connecting through a VPN, proxy or data centre will be turned away."
+                 : "Turn VPN blocking off? Anyone will be able to connect, VPN or not.", on ? "Turn on" : "Turn off",
+              () => admin({ op: "set", block_vpns: on }));
+};
+
+// ---------------------------------------------------------------------------------------------
+// One player, in the drawer
+
+let drawerId = null;
+
+function openDrawer(id) {
+  drawerId = id;
+  net.sel = id;
+  $("drawer").classList.add("open");
+  $("scrim").classList.add("open");
+  renderDrawer(true);
+  if (D) renderNetwork();
+}
+function closeDrawer() {
+  drawerId = null;
+  net.sel = null;
+  $("drawer").classList.remove("open");
+  $("scrim").classList.remove("open");
+  if (D) renderNetwork();
+}
+$("close").onclick = closeDrawer;
+$("scrim").onclick = closeDrawer;
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") { if ($("modal").classList.contains("open")) $("modal-no").click(); else closeDrawer(); }
+});
+
+function renderDrawer(fresh) {
+  const id = drawerId, body = $("drawer-body");
+  if (!D) return;
+  const note = body.querySelector(".notes");
+  if (!fresh && note && document.activeElement === note) return;     // don't wipe what's being typed
+  const p = book.get(id), row = onlineRows.get(id);
+  const info = p || { id, name: row ? row.name : "", ip: row ? row.ip : "", country: row ? row.country : "", friends: [], names: [] };
+  const on = !!row;
+  body.replaceChildren();
+  const status = [];
+  if (on) status.push(doingBadge(row.doing));
+  else if (p) status.push(h("span", { class: "badge" }, "offline · seen " + when(p.last)));
+  else status.push(h("span", { class: "badge" }, "never seen on this server"));
+  if (banned(info)) status.push(h("span", { class: "badge ban" }, "banned"));
+  if (allowed(info)) status.push(h("span", { class: "badge allow" }, "let in despite VPN check"));
+  body.append(h("div", { class: "top" }, avatarWithDot(id, 84, on),
+    h("div", {}, h("h3", {}, info.name || "Unknown player"), h("div", { class: "btns" }, status))));
+
+  const copy = (text) => h("button", { class: "copy", title: "Copy", onclick: () => { navigator.clipboard && navigator.clipboard.writeText(text); toast("Copied " + text); } }, "⧉");
+  const others = (info.names || []).filter(n => n !== info.name);
+  const machine = info.machine || (D.online_machines || {})[id] || "";
+  const sameAddress = info.ip ? D.book.filter(q => q.id !== id && q.ip === info.ip) : [];
+  const sameMachine = machine ? D.book.filter(q => q.id !== id && q.machine === machine) : [];
+  body.append(h("h4", {}, "Details"), h("div", { class: "kv" },
+    h("span", { class: "k" }, "Player ID"), h("span", { class: "v mono" }, id, copy(id)),
+    h("span", { class: "k" }, "Computer"), h("span", { class: "v mono" }, machine || h("span", { class: "faint" }, "not sent by this version of the game")),
+    h("span", { class: "k" }, "Address"), h("span", { class: "v mono" }, info.ip || "–", info.ip ? copy(info.ip) : null),
+    h("span", { class: "k" }, "Country"), h("span", { class: "v" }, country(info.country) || "–"),
+    others.length ? [h("span", { class: "k" }, "Also called"), h("span", { class: "v" }, others.join(", "))] : null,
+    p ? [h("span", { class: "k" }, "First seen"), h("span", { class: "v" }, new Date(p.first * 1000).toLocaleString())] : null,
+    p ? [h("span", { class: "k" }, "Visits"), h("span", { class: "v" }, String(p.visits || 0))] : null,
+    p ? [h("span", { class: "k" }, "Games played"), h("span", { class: "v" }, String(p.games || 0))] : null,
+    on ? [h("span", { class: "k" }, "Online for"), h("span", { class: "v" }, ago(D.now - row.since))] : null));
+
+  if (sameMachine.length) body.append(h("h4", {}, "Other profiles on the same computer"), h("div", { class: "chips" }, sameMachine.map(q => personChip(q.id, q.name))));
+  if (sameAddress.length) body.append(h("h4", {}, "Others from the same address"), h("div", { class: "chips" }, sameAddress.map(q => personChip(q.id, q.name))));
+
+  const friends = info.friends || [];
+  body.append(h("h4", {}, `Friends (${friends.length})`),
+    friends.length ? h("div", { class: "chips" }, friends.map(f => personChip(f, nameOf(f) || "(" + f + ")",
+      isMutual(id, f) ? h("span", { class: "mutual", title: "friends both ways" }, "★") : null)))
+      : h("div", { class: "faint" }, p ? "Their friends list is empty (or they haven't browsed online games yet)." : "–"));
+  const fans = (addedBy.get(id) || []).filter(f => !friends.includes(f));
+  if (fans.length) body.append(h("h4", {}, "Added them (not added back)"), h("div", { class: "chips" }, fans.map(f => personChip(f))));
+  const played = Object.entries((p && p.played) || {}).sort((a, b) => b[1] - a[1]);
+  if (played.length) body.append(h("h4", {}, "Played with"), h("div", { class: "chips" }, played.slice(0, 30).map(([o, n]) => personChip(o, null, h("span", { class: "faint" }, "×" + n)))));
+
+  if (p) {
+    const ta = h("textarea", { class: "notes", placeholder: "Your own notes about this player (only you see them)" });
+    ta.value = p.note || "";
+    ta.addEventListener("blur", () => { if (ta.value !== (p.note || "")) admin({ op: "note", id, note: ta.value }, true); });
+    body.append(h("h4", {}, "Notes"), ta);
+  }
+
+  const who = { id, ip: info.ip || undefined, name: info.name || id };
+  const acts = [];
+  if (on) acts.push(h("button", { class: "btn", onclick: () => confirmThen(`Disconnect ${who.name}? They can come back; their game ends for everyone in it.`, "Disconnect", () => admin({ op: "disconnect", id, name: who.name })) }, "Disconnect"));
+  if (banned(info)) acts.push(h("button", { class: "btn gold", onclick: () => confirmThen(`Unban ${who.name}?`, "Unban", () => admin({ op: "unban", ...who })) }, "Unban"));
+  else acts.push(h("button", { class: "btn red", onclick: () => confirmThen(`Ban ${who.name}? Their address and player ID are both blocked.`, "Ban", () => admin({ op: "ban", ...who, reason: "from the dashboard" })) }, "Ban"));
+  if (allowed(info)) acts.push(h("button", { class: "btn", onclick: () => confirmThen(`Put ${who.name} through the VPN check again?`, "Yes", () => admin({ op: "unallow", ...who })) }, "VPN check again"));
+  else acts.push(h("button", { class: "btn green", onclick: () => confirmThen(`Let ${who.name} in even if they look like a VPN?`, "Let in", () => admin({ op: "allow", ...who })) }, "Let in despite VPN"));
+  if (p && !on) acts.push(h("button", { class: "btn", onclick: () => confirmThen(`Forget ${who.name}? They leave the player book (bans stay). They come back if they connect again.`, "Forget", () => { admin({ op: "forget", id, name: who.name }); closeDrawer(); }) }, "Forget"));
+  body.append(h("h4", {}, "Actions"), h("div", { class: "btns" }, acts));
+}
+
+// ---------------------------------------------------------------------------------------------
+
+refresh();
+setInterval(refresh, 2000);
+window.addEventListener("resize", () => D && renderChart());
+</script>
+</body>
+</html>

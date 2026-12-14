@@ -27,6 +27,9 @@ fi
 
 install -d /opt/mmhd
 install -m 0644 "$HERE/mmhd_lobby.py" /opt/mmhd/mmhd_lobby.py
+if [ -f "$HERE/dashboard.html" ]; then
+    install -m 0644 "$HERE/dashboard.html" /opt/mmhd/dashboard.html
+fi
 if [ -f "$HERE/mmhd_admin.py" ]; then
     install -m 0644 "$HERE/mmhd_admin.py" /opt/mmhd/mmhd_admin.py
     printf '#!/bin/sh\nexec python3 /opt/mmhd/mmhd_admin.py "$@"\n' > /usr/local/bin/mmhd-admin
@@ -42,7 +45,8 @@ StartLimitIntervalSec=0
 
 [Service]
 ExecStart=$(command -v python3) /opt/mmhd/mmhd_lobby.py --port $PORT --state /var/lib/mmhd-lobby --admin-socket /run/mmhd-lobby/admin.sock
-# bans, settings and the VPN lists (kept across restarts); the socket mmhd-admin talks to
+# bans, settings, the player book and the VPN lists (kept across restarts); the socket
+# mmhd-admin talks to. The dashboard listens on 127.0.0.1:47481 only (not opened in the firewall).
 StateDirectory=mmhd-lobby
 RuntimeDirectory=mmhd-lobby
 Restart=always
@@ -87,6 +91,7 @@ if systemctl is-active --quiet mmhd-lobby; then
     echo
     echo "The lobby server is running on port $PORT."
     echo "Look after it (who's on, disconnect, ban, VPN blocking):  mmhd-admin"
+    echo "Dashboard (from a Mac: the Midnight Mansion Dashboard shortcut): http://127.0.0.1:47481/ on the server"
     echo "Logs:    journalctl -u mmhd-lobby -f"
     echo "Restart: sudo systemctl restart mmhd-lobby"
 else

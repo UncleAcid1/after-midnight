@@ -3,6 +3,8 @@
 # for making the game's Mac disk image:
 #
 #   Midnight Mansion Server.command          the server's control screen (mmhd-admin)
+#   Midnight Mansion Dashboard.command       the server's dashboard in the web browser (players,
+#                                            friends, games, activity), through an SSH tunnel
 #   Update Midnight Mansion Server.command   copies the newest server files to the server and
 #                                            reinstalls (bans and settings are kept), then
 #                                            refreshes the shortcuts
@@ -125,6 +127,7 @@ save_settings
 # The shortcuts
 
 CONTROL="$SHORTCUTS/Midnight Mansion Server.command"
+DASHBOARD="$SHORTCUTS/Midnight Mansion Dashboard.command"
 UPDATE="$SHORTCUTS/Update Midnight Mansion Server.command"
 DMG="$SHORTCUTS/Make After Midnight DMG.command"
 
@@ -156,6 +159,60 @@ echo "You can close this window now."
 exit 0
 EOF
 } > "$CONTROL"
+
+{
+    echo '#!/bin/bash'
+    echo '# Opens the Midnight Mansion HD server'"'"'s dashboard in the web browser, through an SSH tunnel'
+    echo '# (the dashboard only listens on the server itself). (Made by server/mac/make_shortcuts.sh.)'
+    echo "$SHARED"
+    cat <<'EOF'
+
+PORT=47481
+URL="http://localhost:$PORT/"
+listening() { lsof -nP -iTCP:$PORT -sTCP:LISTEN >/dev/null 2>&1; }
+
+printf '\033]0;Midnight Mansion Dashboard\007'
+clear
+if listening; then
+    echo "The dashboard is already connected (in another window); opening it."
+    open "$URL"
+    exit 0
+fi
+if ! find_key; then
+    no_key
+    echo
+    echo "You can close this window now."
+    exit 0
+fi
+chmod 600 "$KEY" 2>/dev/null
+echo "Connecting to the server ($SERVER)..."
+ssh -N -i "$KEY" -o ExitOnForwardFailure=yes -o ServerAliveInterval=30 -o ConnectTimeout=15 \
+    -L "$PORT:127.0.0.1:$PORT" "$SERVER" &
+tunnel=$!
+trap 'kill $tunnel 2>/dev/null' EXIT HUP INT TERM
+i=0
+while [ $i -lt 40 ] && ! listening; do
+    if ! kill -0 $tunnel 2>/dev/null; then
+        echo
+        echo "Couldn't reach the server. Is this Mac online? Is the server running in the Oracle console?"
+        echo
+        echo "You can close this window now."
+        exit 0
+    fi
+    sleep 0.5
+    i=$((i + 1))
+done
+open "$URL"
+echo
+echo "The dashboard is open in your web browser: $URL"
+echo "If it says the page isn't on the server, run the \"Update Midnight Mansion Server\" shortcut."
+echo
+echo "Keep this window open while you use the dashboard; close it when you're done."
+wait $tunnel
+echo
+echo "The connection to the server ended. Double-click the shortcut again to reconnect."
+EOF
+} > "$DASHBOARD"
 
 {
     echo '#!/bin/bash'
@@ -192,6 +249,7 @@ echo
 echo "Copying the server files to $SERVER..."
 files=("$GAME_FOLDER/server/mmhd_lobby.py" "$GAME_FOLDER/server/install.sh")
 [ -f "$GAME_FOLDER/server/mmhd_admin.py" ] && files+=("$GAME_FOLDER/server/mmhd_admin.py")
+[ -f "$GAME_FOLDER/server/dashboard.html" ] && files+=("$GAME_FOLDER/server/dashboard.html")
 if ! scp -i "$KEY" -o ConnectTimeout=15 "${files[@]}" "$SERVER": ; then
     echo
     echo "Couldn't copy them. Is this Mac online? Is the server running in the Oracle console?"
@@ -247,10 +305,11 @@ exit 0
 EOF
 } > "$DMG"
 
-chmod +x "$CONTROL" "$UPDATE" "$DMG"
-xattr -d com.apple.quarantine "$CONTROL" "$UPDATE" "$DMG" 2>/dev/null || true
+chmod +x "$CONTROL" "$DASHBOARD" "$UPDATE" "$DMG"
+xattr -d com.apple.quarantine "$CONTROL" "$DASHBOARD" "$UPDATE" "$DMG" 2>/dev/null || true
 echo "Made the shortcuts in: $SHORTCUTS"
 echo "  Midnight Mansion Server          double-click: the server's control screen"
+echo "  Midnight Mansion Dashboard       double-click: the server's dashboard in your web browser"
 echo "  Update Midnight Mansion Server   double-click: put the newest server version on the server"
 echo "  Make After Midnight DMG          double-click: build the newest game into a Mac disk image"
 echo "(Server: $SERVER   key: $KEY)"
