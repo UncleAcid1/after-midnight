@@ -7,7 +7,38 @@ real name, credit Thom Yorke / UncleAcid1 and Vern Jensen, commits as `Claude <n
 **Branch:** `claude/sweet-bell-85o86u` (everything from `claude/sharp-pasteur-at2grn` plus the
 session below). All of it is pushed. The owner's priority is **Arcade Split Screen online**.
 
-## Latest session (2026-12-14, third part)
+## Latest session (2026-12-14, fourth part)
+
+Done, newest first (all pushed on `claude/sweet-bell-85o86u`):
+
+- **Online records in the game** (`MMRecordsScreen.c`, `LeaderboardShowRecords`): from the High
+  Scores screen (line under the table / R / Triangle-Y) and Choose a Mansion (R / Square-X on a
+  card). Asks the lobby on a thread (the PS3 asks in the loop once "Asking..." was drawn).
+  Sending fixes: the guest's "the host sends it" and Arcade's "arcade" board are remembered at
+  game start (the session and split screen have ended by Mansion Complete); a continued save
+  can send again. Tested with a local lobby: boards/tabs/difficulties/no lobby, a LAN co-op win
+  (host sent, guest's line right) and an Arcade Split Screen win (filed as arcade). Ghost Race
+  doesn't send records yet (its tab shows only when the lobby has some).
+- **Mansion pictures** for all 11 mansions and 88 bundled custom mansions in
+  `extras/Mansion Pictures/` (1.8 MB), made by `tools/make_mansion_pictures.sh [only-missing]`
+  (testing aids `MM_DEBUG_CUSTOM=<name>`, `MM_DEBUG_MANSION_PICTURES=<dir>`,
+  `MM_DEBUG_QUIT_AFTER_PICTURE=1`). The PS3 package includes them.
+- **Choose a Mansion** (`MMMansionChooser.c`): picture cards, the group's saves first, wheel /
+  keys / controller scrolling. Tested on LAN (choose Falcon Manor Easy: both computers start).
+- **Multiplayer > Online > Friends** opens Players & Friends; Join there joins (tested online).
+- **Players & Friends polish**: focus ring for keys/controllers, page arrows, "Moved from
+  another computer?" link, Played With messages. The drawing kit moved to `MMUIKit.inc`.
+- Characters tested online: player 2 is green Clover on both screens.
+
+Not done / not tested:
+- **RPCS3**: this session's network blocks the RPCS3 and PS3 firmware hosts, so the PS3 screens
+  (Players & Friends, USB photo picker, Choose a Mansion, Online records) were only built, not
+  run. The `.pkg` builds. The owner (or a session with those hosts allowed) should check them.
+- **Save pictures** (a picture of the room next to each multiplayer save, `MansionPicturesSaveMade`):
+  not seen yet (needs a save statue in a network game).
+- The older "Not yet tested" list below still stands.
+
+## Previous session (2026-12-14, third part)
 
 Done, newest first (commits on `claude/sweet-bell-85o86u`):
 

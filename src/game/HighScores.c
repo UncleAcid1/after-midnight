@@ -322,7 +322,11 @@ void DrawContentsForHighScoresScreen(short mansionIndex)
     style.size = 11;
     SWCopyCStringToPascalString("Arial", style.fontName);
     style.justification = 2;
+#ifdef MM_PS3
+    MyDrawCTextJustified("Online records: press Triangle", &style, (SWRect *)&kOnlineRecordsLine, &kYellow);
+#else
     MyDrawCTextJustified("Online records: click here or press R", &style, (SWRect *)&kOnlineRecordsLine, &kYellow);
+#endif
 
     MMRenderSceneForWorkAreaSprite(gSpriteWorldP);
         // (the original autoscaled a 640x480 rect here, but captured backgroundTileRect)
