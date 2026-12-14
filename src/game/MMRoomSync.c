@@ -606,7 +606,10 @@ static void TraceRoom(short room)
     static int tried;
     SpriteLayerPtr layerP;
     SpritePtr spriteP;
+    double ms;
+#ifndef MM_PS3
     struct timespec now;
+#endif
 
     if (!tried) {
         tried = 1;
@@ -615,14 +618,19 @@ static void TraceRoom(short room)
     }
     if (file == NULL || room < 0 || SplitCurrentPlayer() != NetLocalPlayer())
         return;
+#ifdef MM_PS3
+    ms = SDL_GetTicks();                        // no wall clock there: only one computer's file
+#else
     clock_gettime(CLOCK_REALTIME, &now);
+    ms = now.tv_sec * 1000.0 + now.tv_nsec / 1e6;
+#endif
     for (layerP = SWGetNextSpriteLayer(gSpriteWorldP, NULL); layerP != NULL;
          layerP = SWGetNextSpriteLayer(gSpriteWorldP, layerP)) {
         if (IsHeroLayer(layerP))
             continue;
         for (spriteP = SWGetNextSprite(layerP, NULL); spriteP != NULL; spriteP = SWGetNextSprite(layerP, spriteP))
             if (spriteP->spriteRemoval == kDontRemoveSprite && KindOf(spriteP) != NULL)
-                fprintf(file, "%.3f %d %ld %d %.1f %.1f\n", now.tv_sec * 1000.0 + now.tv_nsec / 1e6, room,
+                fprintf(file, "%.3f %d %ld %d %.1f %.1f\n", ms, room,
                         (long)GAME_SPRITE(spriteP)->objectID, (int)spriteP->userData, spriteP->drawData->horizLoc,
                         spriteP->drawData->vertLoc);
     }
