@@ -1434,6 +1434,9 @@ enum {
     kOptionsTabOptions = 0xdf, kOptionsTabControls = 0xe0, kOptionsTabFun = 0xe3, kOptionsTabExtras = 0xe4
 };
 
+static SpritePtr gSofterMusicCheckboxP = NULL;     ///< (for hearing it at once)
+Boolean IsCheckboxChecked(SpritePtr spriteP);
+
 /// Panes: 1 Controls, 2 Options, 3 Fun, 4 Extras (the last two added by this version).
 static SpriteLayerPtr OptionsPaneLayer(short pane)
 {
@@ -1562,8 +1565,13 @@ void MMDoOptionsDialog(void)
             if (PS3ExtrasTVSizeOption() >= 0 && button == GetExtrasOptionButtonIndex(kExtrasTabExtras, PS3ExtrasTVSizeOption()))
                 PS3ExtrasTVSizeNext(OptionsPaneLayer(4), button);
 #endif
-            if (button == kOptionsSofterMusic)
+            if (button == kOptionsSofterMusic && gSofterMusicCheckboxP != NULL) {
+                    // heard at once (the setting itself is kept only on OK; Cancel puts it back)
+                Boolean saved = gSofterMusic;
+                gSofterMusic = IsCheckboxChecked(gSofterMusicCheckboxP);
                 SetMusicVolume(GetMusicVolume());
+                gSofterMusic = saved;
+            }
             if (button == kOptionsGamepad && !IsGamepadInitialized())
                 InitGamePad();
             if (button == kOptionsPlayers) {      // the same way
@@ -1717,7 +1725,8 @@ void AddOptionsItemsToOptionsDialog(SpriteLayerPtr layerP, SWRect *dialogRectP)
 
     h = (short)(scale * 450.0f + h);
     v = (short)(scale * 180.0f + dialogRectP->top);
-    AddCheckboxToOptionsDialog("Softer music", kOptionsSofterMusic, &gSofterMusic, layerP, checkboxScale, h, v);
+    gSofterMusicCheckboxP =
+        AddCheckboxToOptionsDialog("Softer music", kOptionsSofterMusic, &gSofterMusic, layerP, checkboxScale, h, v);
     v = (short)(scale * 60.0f + v);
     AddCheckboxToOptionsDialog("Limit Fullscreen Resolution", 10, &gLimitFullscreenResolution, layerP,
                                checkboxScale, h, v);

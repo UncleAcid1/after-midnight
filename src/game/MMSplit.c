@@ -1642,8 +1642,15 @@ static void TogglePauseMenu(Split *s)
             s->players[i].queueHead = s->players[i].queueTail;     // drop keys pressed meanwhile
             s->players[i].releaseKeys = true;                       // and nothing stays held
         }
-        ResumeMusic(false);
+        if (gMusicIsOn)             // (it may have been turned off, or on, in Options meanwhile)
+            ResumeMusic(false);
     }
+}
+
+/// Whether split screen's pause menu (and the music) is paused on this computer.
+Boolean SplitPauseMenuIsOpen(void)
+{
+    return gSplit != NULL && gSplit->active && gSplit->paused;
 }
 
 /*  The pause menu's Options: the usual Options dialog over the whole window, while this computer's

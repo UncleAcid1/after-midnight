@@ -788,7 +788,11 @@ void ToggleFullscreen(void)
 
 void ToggleMusic(void)
 {
-    if (!gGameIsPaused) {
+    if (SplitPauseMenuIsOpen()) {
+            // split screen's pause menu has the music paused: closing it resumes the music if
+            // it's on (MMSplit.c)
+        gMusicIsOn = !gMusicIsOn;
+    } else if (!gGameIsPaused) {
         if (!IsMusicPlaying()) {
             ResumeMusic(true);
             gMusicIsOn = true;
