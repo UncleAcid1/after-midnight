@@ -4,10 +4,48 @@ For the next Claude session on this repository. Read `CLAUDE.md` first (rules: n
 real name, credit Thom Yorke / UncleAcid1 and Vern Jensen, commits as `Claude <noreply@anthropic.com>`,
 "with the new options off the game plays exactly as the original").
 
-**Branch:** `claude/sharp-pasteur-at2grn` (it holds everything from `claude/deterministic-netplay`
-plus the work below). All of it is pushed. The owner's priority is **Arcade Split Screen online**.
+**Branch:** `claude/sweet-bell-85o86u` (everything from `claude/sharp-pasteur-at2grn` plus the
+session below). All of it is pushed. The owner's priority is **Arcade Split Screen online**.
 
-## Latest session (2026-12-14, second part): what's done
+## Latest session (2026-12-14, third part)
+
+Done, newest first (commits on `claude/sweet-bell-85o86u`):
+
+- **Online room sync** (`MMRoomSync.c`), the owner's reports "extending/wall platforms way out of
+  sync" and "blocks/enemies jitter back and forth and rubber-band when entering and leaving a
+  room". Three causes, each measured with a lag proxy (60±40 ms):
+  - The "in step" check (`InHistory`) ignored which way a sprite was going: a platform sliding
+    out of a wall and back passes every spot twice, so one half a trip off was never corrected.
+    Idle test, Falcon Manor room 18694: platforms 19-25 px apart -> 3.7 px (what's left is the
+    network delay: the guest runs a few frames behind the keeper).
+  - A remote player's time in a room was re-estimated from every message, and the delay varies:
+    with two players who came in about a second apart (`kSameKeeperMs`) the room changed hands
+    every frame or two on the guest (187 changes in one minute), and each handover corrected the
+    room back and forth. The first estimate now stays (`kResinceMs`).
+  - A player stepping out through a doorway and straight back in counted as new, so the room
+    changed hands: now back within 2 s keeps their time (`kComeBackMs`).
+  - Testing aid `MM_DEBUG_ROOMSYNC_TRACE=<file>` writes, every frame, the wall-clock time and each
+    synced sprite's place; two computers' files (same machine) compare at the same instants.
+- **Players & Friends during a game** (split screen's pause menu > Options): it drew twice too big
+  each way and the mouse missed (it assumed the menus' 1280x960 world; a game's is 640x480 below
+  the score bar). Now fitted into what shows, centred; the mouse goes through the same transform.
+  Testing aid `MM_DEBUG_SPLIT_FRIENDS=1`.
+- **Music in multiplayer Options**: the split pause menu pauses the music, so the Music button
+  turned it on instead of off, and closing the menu resumed music that was off. Softer music now
+  changes the volume at once (Cancel puts it back). Not heard here (no audio in the cloud).
+- **Held keys after the pause menu**: a direction held when Escape opened split screen's pause
+  menu stayed held after it closed. Each local game now lets go of everything.
+- **Characters**: players 2-4 are **Clover** (green), **Ember** (orange-red) and **Frost**
+  (white), names, colours and trails to match. **Henry Malone** is optional for player 2 in a
+  2-player game only (Multiplayer screen: click player 2's character); his work-in-progress art
+  ships from `extras/Sprites/henry/` (poses not drawn yet still show Jack). The host's roster
+  decides (`ResolvePlaceCharacter`), so every computer agrees; `PlaceCharacterChoices` is where
+  the owner's planned extra characters go (he plans 3 more: 6 choices for players 2-4).
+  Testing aid `MM_DEBUG_CHARACTER_2=4`.
+- **Recolour fix**: the hats took Jack's bright hair tips and the shirts his eyes
+  (`tools/recolor_players.py`).
+
+## Previous session (2026-12-14, second part): what was done
 
 Newest first. Commits on `claude/sharp-pasteur-at2grn`:
 
