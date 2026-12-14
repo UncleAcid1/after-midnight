@@ -1344,6 +1344,11 @@ static void DebugTourStep(void)
     change this computer's game halfway through the frame.) */
 static Boolean gInAnimationCore = false, gMapWanted = false, gPauseWanted = false;
 
+Boolean InGameFrame(void)
+{
+    return gInAnimationCore;
+}
+
 Boolean MapOrPauseMustWait(Boolean pause)
 {
     if (!NetGameActive() || !gInAnimationCore)

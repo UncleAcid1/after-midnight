@@ -31,8 +31,10 @@ void ProcessSDLEvents(void)
     NetKeepAlive();                     // a game on several computers: "still here" to the others
     if (SplitPumpPlayerEvents())        // split screen: this player's own input
         return;
+    NetHoldKeysDuringFrame(true);       // (a fade in the middle of a frame reads keys: they wait)
     while (SDL_PollEvent(&event))
         MyHandleSDLEvent(&event);
+    NetHoldKeysDuringFrame(false);
     ControllerFrame();
     MMSyncHardwareCursor();
 }

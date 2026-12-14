@@ -1853,6 +1853,7 @@ static Uint32 HashRect(Uint32 h, const SWRect *r)
 }
 
 static FILE *gDumpFile = NULL;      ///< testing aid: MM_DEBUG_CHECKSUM=all
+static Uint32 StateChecksum(void);
 
 /// Testing aid (MM_DEBUG_CHECKSUM=all): a line in this frame's part of the dump.
 void NetDebugNote(const char *format, ...)
@@ -1865,6 +1866,16 @@ void NetDebugNote(const char *format, ...)
     vfprintf(gDumpFile, format, args);
     va_end(args);
     fputc('\n', gDumpFile);
+}
+
+/// Testing aid (MM_DEBUG_CHECKSUM=all): the whole state now, under a label (the map opening and
+/// closing: what it leaves different shows as a difference between the two).
+void NetDebugDumpState(const char *label)
+{
+    if (gDumpFile == NULL)
+        return;
+    fprintf(gDumpFile, "== state %s\n", label);
+    (void)StateChecksum();
 }
 
 /// Testing aid: who took a random number (as an offset from GetRandom, the same on every computer
@@ -1937,6 +1948,9 @@ static Uint32 StateChecksum(void)
                         (int)s->moveProcHasFired, s->drawData ? s->drawData->horizLoc : 0.0,
                         s->drawData ? s->drawData->vertLoc : 0.0, s->drawData ? s->drawData->horizMoveDelta : 0.0,
                         s->drawData ? s->drawData->vertMoveDelta : 0.0);
+            if (dump != NULL && layers[i] == gDeadHeroSpriteLayerP && s->userData == kHeroSprite)
+                fprintf(dump, "  dead hero: reappear %d anim %d collapse %d done %d\n", HERO(s)->reappearTimer,
+                        HERO(s)->animTimer, HERO(s)->collapseTimer, HERO(s)->deathAnimIsDone);
         }
         h = HashInt(h, i);
     }
@@ -1949,11 +1963,22 @@ static Uint32 StateChecksum(void)
             if (map->tileMap[row] != NULL)
                 for (col = 0; col < map->numCols; col++)
                     h = HashInt(h, map->tileMap[row][col]);
-        if (dump != NULL)
-            fprintf(dump, "tile layer %d %08x\n", i, (unsigned)h);
+        if (dump != NULL) {         // (this layer alone, and its tile images)
+            Uint32 own = 2166136261u;
+            for (row = 0; row < map->numRows; row++)
+                if (map->tileMap[row] != NULL)
+                    for (col = 0; col < map->numCols; col++)
+                        own = HashInt(own, map->tileMap[row][col]);
+            fprintf(dump, "tile layer %d %08x own %08x\n", i, (unsigned)h, (unsigned)own);
+        }
     }
-    if (dump != NULL)
-        fprintf(dump, "tiles %08x\n", (unsigned)h);
+    if (dump != NULL) {
+        Uint32 images = 2166136261u;
+        int t;
+        for (t = 0; gSpriteWorldP != NULL && t < 0x5a2; t++)
+            images = HashInt(images, gSpriteWorldP->curTileImage[t]);
+        fprintf(dump, "tiles %08x images %08x\n", (unsigned)h, (unsigned)images);
+    }
     GetSeed(&seed);
     h = HashInt(h, seed);
     h = HashU64(h, random);
@@ -2050,6 +2075,34 @@ static Uint16 KeysMask(void)
         if (gGamepad[i])
             mask |= (Uint16)(1 << (12 + i));
     return mask;
+}
+
+/*  The player with the turn, in the middle of a game frame (a fade during a room change or the
+    hero reappearing reads keys): the keys this frame was sent with stay as they are until the
+    frame is over; what was pressed meanwhile counts from the next frame, which takes it along. */
+static Boolean gKeysHeld = false, gHeldKeysWaiting = false;
+static Boolean gFrameKeys[16], gFramePad[12], gWaitingKeys[16], gWaitingPad[12];
+
+void NetHoldKeysDuringFrame(Boolean start)
+{
+    if (start) {
+        gKeysHeld = NetGameActive() && !NetIsFollower() && InGameFrame();
+        if (gKeysHeld) {
+            memcpy(gFrameKeys, gKeys, sizeof(gFrameKeys));
+            memcpy(gFramePad, gGamepad, sizeof(gFramePad));
+        }
+        return;
+    }
+    if (!gKeysHeld)
+        return;
+    gKeysHeld = false;
+    if (memcmp(gFrameKeys, gKeys, sizeof(gFrameKeys)) != 0 || memcmp(gFramePad, gGamepad, sizeof(gFramePad)) != 0) {
+        memcpy(gWaitingKeys, gKeys, sizeof(gWaitingKeys));
+        memcpy(gWaitingPad, gGamepad, sizeof(gWaitingPad));
+        gHeldKeysWaiting = true;
+        memcpy(gKeys, gFrameKeys, sizeof(gFrameKeys));
+        memcpy(gGamepad, gFramePad, sizeof(gFramePad));
+    }
 }
 
 /// Special events (not keys) the driver's game made; they go with the next frame.
@@ -2268,6 +2321,11 @@ void NetFrameBegin(void)
     check = StateChecksum();
     if (!NetIsFollower()) {
         int p;
+        if (gHeldKeysWaiting) {             // pressed during the last frame: from this one on
+            memcpy(gKeys, gWaitingKeys, sizeof(gWaitingKeys));
+            memcpy(gGamepad, gWaitingPad, sizeof(gWaitingPad));
+            gHeldKeysWaiting = false;
+        }
             // players who have left: out of the game at this frame, on every computer
         for (p = 0; p < gNet.numPlayers; p++)
             if (gNet.left[p] && !gNet.removed[p] && !gNet.removalSent[p] && p != gNet.localPlayer &&
@@ -2466,6 +2524,8 @@ void NetSetStatus(Uint8 status) { (void)status; }
 Uint8 NetPlayerStatus(int player) { (void)player; return 0; }
 Boolean NetPlayedTogether(void) { return false; }
 void NetDebugNote(const char *format, ...) { (void)format; }
+void NetDebugDumpState(const char *label) { (void)label; }
+void NetHoldKeysDuringFrame(Boolean start) { (void)start; }
 void NetRedrawWhileWaiting(void) {}
 Boolean NetIsWaitingLong(void) { return false; }
 Boolean NetHostGame(void)

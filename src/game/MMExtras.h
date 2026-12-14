@@ -533,8 +533,12 @@ Boolean NetIsFollower(void);
 int  NetLocalPlayer(void);
 Boolean NetPump(void);
 Boolean NetPlayedTogether(void);
-Boolean MapOrPauseMustWait(Boolean pause);   ///< several computers, mid-frame: later (MidnightMansion.c)
-void    NetDebugNote(const char *format, ...);    ///< testing aid: a line in the checksum dump  ///< a game on several computers (also once the others have gone)
+Boolean MapOrPauseMustWait(Boolean pause);
+Boolean InGameFrame(void);
+void    MapCaptureRoomBeingLeft(void);  ///< several computers: the map's picture of the room being left (GameMap.c)              ///< a game frame is being played (MidnightMansion.c)
+void    NetHoldKeysDuringFrame(Boolean start);   ///< (MMEvents.c) keys pressed mid-frame wait for the next   ///< several computers, mid-frame: later (MidnightMansion.c)
+void    NetDebugNote(const char *format, ...);
+void    NetDebugDumpState(const char *label);      ///< testing aid: the whole state, in the dump    ///< testing aid: a line in the checksum dump  ///< a game on several computers (also once the others have gone)
 void    NetKeepAlive(void);
 enum { kStatusPlaying = 0, kStatusInOptions = 1, kStatusPaused = 2 };
 void    NetSetStatus(Uint8 status);     ///< in Options, paused...: the others see it while they wait

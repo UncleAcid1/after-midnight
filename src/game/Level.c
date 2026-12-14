@@ -1369,6 +1369,8 @@ void LoadLevel(short levelNumber, Boolean includeHero)
     short roomResID;
 
     NetDebugNote("LoadLevel %d (from level %d)", levelNumber, gCurrentLevel);
+    if (levelNumber != gCurrentLevel)
+        MapCaptureRoomBeingLeft();      // (several computers: the map's picture of it)
 
     if (SWStickyError() != kNoError)
         MM_FATAL(SWStickyError());

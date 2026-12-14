@@ -72,13 +72,66 @@ static unsigned long ElapsedMillisecs(unsigned long start)
 /// the game's random numbers, which only one computer would have done.
 static Uint64 gRandomBeforeMap;
 
+/*  ...and what loading those rooms resets: the floor animations (disappearing floors, light-saber
+    floors), the tile images and the room's settings. Alone, the map works as the original. */
+static struct {
+    short   tileImage[0x5a2];
+    short   disappearWait, disappearDelay, disappearMode;
+    short   saberWait, saberDelay, saberMode, saberOffset;
+    long    saberTranslucency;
+    LEVLRec levl;
+    Boolean roomIsDark, roomWasDark;
+    long    oldTicks;
+} gBeforeMap;
+
+static void SaveStateBeforeMap(void)
+{
+    if (!NetGameActive())
+        return;
+    memcpy(gBeforeMap.tileImage, gSpriteWorldP->curTileImage, sizeof(gBeforeMap.tileImage));
+    gBeforeMap.disappearWait = gDisappearingFloorWait;
+    gBeforeMap.disappearDelay = gDisappearingFloorAnimDelay;
+    gBeforeMap.disappearMode = gDisappearingFloorMode;
+    gBeforeMap.saberWait = gLightSaberFloorWait;
+    gBeforeMap.saberDelay = gLightSaberFloorAnimDelay;
+    gBeforeMap.saberMode = gLightSaberFloorMode;
+    gBeforeMap.saberOffset = gLightSaberCurTranslucencyOffset;
+    gBeforeMap.saberTranslucency = gLightSaberFloorCurTranslucency;
+    gBeforeMap.levl = gLEVLStruct;
+    gBeforeMap.roomIsDark = gRoomIsDark;
+    gBeforeMap.roomWasDark = gRoomWasDark;
+    gBeforeMap.oldTicks = gMyOldTicks;
+}
+
+static void RestoreStateAfterMap(void)
+{
+    if (!NetGameActive())
+        return;
+    memcpy(gSpriteWorldP->curTileImage, gBeforeMap.tileImage, sizeof(gBeforeMap.tileImage));
+    gDisappearingFloorWait = gBeforeMap.disappearWait;
+    gDisappearingFloorAnimDelay = gBeforeMap.disappearDelay;
+    gDisappearingFloorMode = gBeforeMap.disappearMode;
+    gLightSaberFloorWait = gBeforeMap.saberWait;
+    gLightSaberFloorAnimDelay = gBeforeMap.saberDelay;
+    gLightSaberFloorMode = gBeforeMap.saberMode;
+    gLightSaberCurTranslucencyOffset = gBeforeMap.saberOffset;
+    gLightSaberFloorCurTranslucency = gBeforeMap.saberTranslucency;
+    gLEVLStruct = gBeforeMap.levl;
+    gRoomIsDark = gBeforeMap.roomIsDark;
+    gRoomWasDark = gBeforeMap.roomWasDark;
+    gMyOldTicks = gBeforeMap.oldTicks;
+    SWResetVBOForAllTileLayers(gSpriteWorldP);      // (drawn with the images put back)
+}
+
 void SetUpInGameMapScreen(void)
 {
     unsigned long start;
     float frameTime;
     SWError err;
 
+    NetDebugDumpState("before map");
     gRandomBeforeMap = SWGetRandomState();
+    SaveStateBeforeMap();
     NetDebugNote("map opens");
 
     InitMapCache();
@@ -86,7 +139,8 @@ void SetUpInGameMapScreen(void)
     gIsEnteringMapScreen = true;
     CalculateMapBounds();
     StopLoopingSounds();
-    DisposeAllMapCachedRooms();
+    if (!NetGameActive())       // (several computers: the rooms' pictures are kept, MapCaptureRoomBeingLeft)
+        DisposeAllMapCachedRooms();
     SWSetSpriteLayersVisible(gBackgroundScreenSpriteLayerP, gBackgroundPictureSpriteLayerP, true);
     saveTileBackgroundP = gSpriteWorldP->backgroundTileSpriteP;
     gSpriteWorldP->backgroundTileSpriteP = NULL;
@@ -554,6 +608,12 @@ Boolean AddMapRoomToCacheIfNecessary(short levelNumber, Boolean loadOnly)
     CallBackPtr callBack;
     Boolean added = false;
 
+        // Several computers: loading a room here would change this computer's game only (the
+        // shared random numbers, floors, timers...). The map shows the pictures taken of rooms as
+        // they were played instead (MapCaptureRoomBeingLeft), which every computer has alike.
+    if (NetGameActive())
+        return false;
+
     if (FindRoomInMapCache(levelNumber) == -1) {
         gDoTrackTimeThisFrame = true;
         if (!loadOnly || lastLevelLoadedInAdvance != levelNumber) {
@@ -644,10 +704,13 @@ void UpdateCurRoomPreviewInMapCache(SpritePtr heroP, short levelNumber)
 {
     CallBackPtr callBack;
 
+    Boolean heroWasVisible;
+
     if (heroP == NULL)
         heroP = GetHeroSprite();
     if (heroP == NULL)
         heroP = SWGetNextSprite(gDeadHeroSpriteLayerP, NULL);
+    heroWasVisible = heroP != NULL && heroP->isVisible;
     SWSetSpritesInLayerVisible(gFPSDisplaySpriteLayerP, false);
     SWSetSpritesInLayerVisible(gHaloSpriteLayerP, false);
     if (heroP != NULL)
@@ -663,8 +726,19 @@ void UpdateCurRoomPreviewInMapCache(SpritePtr heroP, short levelNumber)
     SWSetSpritesInLayerVisible(gHaloSpriteLayerP, true);
     SWSetSpritesInLayerVisible(gFPSDisplaySpriteLayerP, true);
     SWSetPostEraseCallBack(gSpriteWorldP, callBack);
-    if (heroP != NULL)
-        SWSetSpriteVisible(heroP, true);
+    if (heroP != NULL)      // (as it was: blinking after reappearing, it may not be; play reads it)
+        SWSetSpriteVisible(heroP, NetGameActive() ? heroWasVisible : true);
+}
+
+/// Several computers: a picture of the room being left, for the map (which can't load rooms then).
+void MapCaptureRoomBeingLeft(void)
+{
+    if (!NetGameActive() || gCurrentGameMode != kPlayingGameMode || gSpriteWorldP == NULL ||
+        gSpriteWorldP->tileLayerArray[0] == NULL || gCurrentLevel < 0)
+        return;
+    InitMapCache();
+    gUseOptimizedCaching = false;
+    UpdateCurRoomPreviewInMapCache(NULL, gCurrentLevel);
 }
 
 /// Copies the rendered room into the cache, reusing an off-screen entry when possible.
@@ -862,7 +936,7 @@ void ExitInGameMapScreen(Boolean returnToGame)
         SetMapZoom(1.0f);
     else
         DoZoomBackToGameEffect();
-    if (!gFasterInGameMap)
+    if (!gFasterInGameMap && !NetGameActive())
         DisposeAllMapCachedRooms();
     DisposeCurrentRoom(true);
     RestoreSpritesFromTempLayers(gSpriteWorldP);
@@ -903,6 +977,9 @@ void ExitInGameMapScreen(Boolean returnToGame)
     }
     if (gPlayingGameMovie)
         memcpy(gKeys, gKeysCopy, sizeof(gKeysCopy));
+    if (returnToGame)
+        RestoreStateAfterMap();
+    NetDebugDumpState("after map");
     MMShieldCursor();
 }
 
