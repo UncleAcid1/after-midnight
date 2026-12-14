@@ -410,6 +410,16 @@ void RoomSyncBeforeFrame(void)
     if (!SyncOn() || !RunningRoom())
         return;
     keeper = KeeperOf(gCurrentLevel);
+    {
+        static short loggedRoom[kMaxPlayers];
+        static int loggedKeeper[kMaxPlayers];
+        if (me >= 0 && me < kMaxPlayers && (loggedRoom[me] != gCurrentLevel || loggedKeeper[me] != keeper)) {
+            loggedRoom[me] = gCurrentLevel;
+            loggedKeeper[me] = keeper;
+            if (keeper >= 0)
+                GameLog("rooms: room %d is kept by player %d (player %d is there)", gCurrentLevel, keeper + 1, me + 1);
+        }
+    }
     if (keeper < 0 || keeper == me)
         return;
     snap = &gSync.snapshots[keeper];

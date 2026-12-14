@@ -1505,6 +1505,91 @@ static void JoinAcceptedInvite(void)
     StartNetworkGame(kRowOnlineGame, NULL);
 }
 
+/// Options > "Players & Friends...": who's in this game (to add as friends), and the friends,
+/// online or not (the lobby says).
+void DoPlayersDialog(void)
+{
+    enum { kLineNote, kLinePlayer, kLineFriend, kLineClose };
+    OnlineFriend friends[16];
+    OnlineFriendStatus st;
+    char lines[24][120], ids[24][16], names[24][64], title[120];
+    const char *choices[24], *myID = OnlineMyID();
+    const char *keep[2] = { "Remove from friends", "Keep" };
+    int kinds[24], n, nf, i, p, choice, selected = 0;
+    Boolean connectedHere = !OnlineIsReady() && !OnlineIsConnecting();
+    Uint32 until;
+
+    OnlineBrowse(true);
+    for (;;) {
+            // a moment for the lobby's answer (who's online)
+        until = SDL_GetTicks() + 2500;
+        while (SDL_GetTicks() < until && !OnlineListArrived() && !OnlineFailed() && !gQuitGame) {
+            ProcessSDLEvents();
+            OnlinePoll();
+            if (NetGameActive())
+                NetPump();
+            SDL_Delay(15);
+        }
+        n = 0;
+        for (p = 0; NetIsConnected() && p < NetNumPlayers() && n < 8; p++) {
+            const char *id = NetPlayerID(p);
+            if (id == NULL || !id[0] || strcmp(id, myID) == 0)
+                continue;
+            snprintf(ids[n], 16, "%s", id);
+            snprintf(names[n], 64, "%s", NetPlayerName(p));
+            snprintf(lines[n], sizeof(lines[n]), "%s  (playing now)%s", names[n],
+                     OnlineIsFriend(id) ? "  -  your friend" : "  -  choose to add as a friend");
+            kinds[n++] = kLinePlayer;
+        }
+        nf = OnlineGetFriends(friends, 16);
+        for (i = 0; i < nf && n < 22; i++) {
+            const char *status;
+            for (p = 0; p < n && strcmp(ids[p], friends[i].id) != 0; p++)
+                ;
+            if (p < n)
+                continue;           // listed above
+            if (OnlineFailed() || !OnlineListArrived())
+                status = "(can't see who's online now)";
+            else if (OnlineFriendStatusFor(friends[i].id, &st) && st.online)
+                status = st.code[0] ? "online, in a game you can join" : "online";
+            else
+                status = "offline";
+            snprintf(ids[n], 16, "%s", friends[i].id);
+            snprintf(names[n], 64, "%s", friends[i].name);
+            snprintf(lines[n], sizeof(lines[n]), "%s  -  %s", friends[i].name, status);
+            kinds[n++] = kLineFriend;
+        }
+        if (n == 0) {
+            snprintf(lines[n], sizeof(lines[n]), "No friends yet: add the players you meet online here.");
+            snprintf(ids[n], 16, "-");
+            kinds[n++] = kLineNote;
+        }
+        snprintf(lines[n], sizeof(lines[n]), "Your code, for friends to add you: %s", myID);
+        snprintf(ids[n], 16, "-");
+        kinds[n++] = kLineNote;
+        snprintf(lines[n], sizeof(lines[n]), "Close");
+        kinds[n++] = kLineClose;
+        for (i = 0; i < n; i++)
+            choices[i] = lines[i];
+        choice = DoSimpleChoiceDialog("Players & Friends", choices, n, SDL_min(selected, n - 1));
+        if (choice < 0 || kinds[choice] == kLineClose)
+            break;
+        selected = choice;
+        if (kinds[choice] == kLineNote)
+            continue;
+        if (!OnlineIsFriend(ids[choice])) {
+            OnlineAddFriend(ids[choice], names[choice]);
+            OnlineBrowse(true);         // their status, too
+        } else {
+            snprintf(title, sizeof(title), "%s  (%s)", names[choice], ids[choice]);
+            if (DoSimpleChoiceDialog(title, keep, 2, 1) == 0)
+                OnlineRemoveFriend(ids[choice]);
+        }
+    }
+    if (connectedHere)
+        OnlineDisconnect();
+}
+
 void HandleMultiplayerScreenCallback(void)
 {
     float t;

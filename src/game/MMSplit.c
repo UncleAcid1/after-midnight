@@ -69,6 +69,7 @@ typedef struct SplitPlayer {
     Boolean         presented;      ///< drew a frame since the last time events were pumped
     Boolean         pumped;
     Uint32          finishMs;       ///< race time, penalties included
+    long            baseSeconds;    ///< a continued team save: the time played before
     int             deaths;
     int             place;          ///< 1st, 2nd... (race)
     Uint32          remoteElapsedMs;///< a remote player's race time so far
@@ -653,10 +654,25 @@ static void TogglePauseMenu(Split *s);
 static void HandlePauseInput(Split *s, int press);
 static void ResizeSplit(Split *s);
 
+/// On several computers the one player here plays with both halves of the keyboard, but a key
+/// they have given one of their own controls (Options > Controls) does what they gave it.
+static Boolean OwnControlKey(SDL_Scancode sc)
+{
+    size_t i;
+
+    for (i = 0; i < SDL_arraysize(gKeyPrefs.primaryKeys); i++)
+        if (gKeyPrefs.primaryKeys[i] == (long)sc)
+            return true;
+    return false;
+}
+
 static void RouteKey(Split *s, SDL_Event *e)
 {
     int control = LeftKeyboardControl(e->key.keysym.scancode), owner;
     SDL_Keycode sym = e->key.keysym.sym;
+
+    if (control >= 0 && s->network && OwnControlKey(e->key.keysym.scancode))
+        control = -1;
 
         // testing aid (MM_DEBUG_CHEATS): F5/F6 player 1 finishes/dies, F7/F8 player 2, ...;
         // with Shift, picks up / uses up a shield
@@ -858,6 +874,8 @@ static void PublishHero(SplitPlayer *p)
     }
     if (heroP == NULL)
         heroP = SWGetNextSprite(gDeadHeroSpriteLayerP, NULL);     // blinking, back after dying
+    if (p->room != gCurrentLevel)
+        GameLog("split: %s goes to room %d", GetPlayerDisplayName(p->index), gCurrentLevel);
     p->room = gCurrentLevel;
     p->heroVisible = heroP != NULL && heroP->isVisible;
     if (heroP != NULL) {
@@ -873,8 +891,8 @@ static void PublishHero(SplitPlayer *p)
 /// The co-op status bar shows the team's items: redo it when another player changed them.
 static void SyncSharedStatusBar(SplitPlayer *p)
 {
-    if (gSplit->mode != kSplitModeCoop)
-        return;
+    if (gSplit->mode != kSplitModeCoop || gCurrentGameMode != kPlayingGameMode)
+        return;                 // (the map's title is where the status bar is: after it closes)
     CoopGiveTeamShields();
     CoopShowSaveStatue();
     if (memcmp(&p->lastObjects, &gObjects, sizeof(gObjects)) != 0) {
@@ -1010,6 +1028,7 @@ void SplitSaveTeam(void)
         t.parts[i] = c.data;
         t.partLengths[i] = c.length;
     }
+    GameLog("split: team save in %s (room %d)", folder, gCurrentLevel);
     ShowSavedNotice(me->index, t.team != NULL && TeamSaveStore(folder, &t) ? "Team game saved"
                                                                          : "The team's game couldn't be saved");
     TeamSaveFree(&t);
@@ -1035,6 +1054,7 @@ static Boolean RestorePlayerState(SplitPlayer *p)
         SDL_RWclose(rw);
     if (err != 0)
         return false;
+    p->baseSeconds = gTimeSpentInMansion;
     RestoreStatsFromObjectsCarried();
     ResetFloorTileAnimations(false, true);
     SetCorrectGoldSilverTileImages(false);
@@ -1182,6 +1202,12 @@ static void PlayerMain(void *arg)
 
 /// From RunAnimationCore: the game ended for this player (game over, quit, or out of the
 /// mansion). Returns true if split screen takes it from here.
+/// Ghost Race: 15 seconds a death. (Arcade Split Screen has none: the team's time is the time.)
+static Uint32 PenaltyMs(const Split *s, const SplitPlayer *p)
+{
+    return s->mode == kSplitModeRace ? (Uint32)p->deaths * kDeathPenaltyMs : 0;
+}
+
 Boolean SplitTakeGameEnd(void)
 {
     SplitPlayer *p = RunningPlayer();
@@ -1197,15 +1223,17 @@ Boolean SplitTakeGameEnd(void)
     }
     if (gBeatTheMansion) {
         p->status = kPlayerFinished;
-        p->finishMs = SDL_GetTicks() - s->startTicks + (Uint32)p->deaths * kDeathPenaltyMs;
+        p->finishMs = SDL_GetTicks() - s->startTicks + PenaltyMs(s, p);
         for (i = 0, finished = 0; i < s->numPlayers; i++)
             if (s->players[i].status == kPlayerFinished)
                 finished++;
         p->place = finished;
+        GameLog("split: %s finished, %u ms, place %d", GetPlayerDisplayName(p->index), (unsigned)p->finishMs, p->place);
         if (s->mode == kSplitModeCoop)
             s->end = kEndTeamWon;
     } else {
         p->status = kPlayerOut;
+        GameLog("split: %s is out of lives", GetPlayerDisplayName(p->index));
         if (s->mode == kSplitModeCoop) {
                 // out of lives: the others play on; the team has lost when nobody is left
             for (i = 0, finished = 0; i < s->numPlayers; i++)
@@ -1223,8 +1251,10 @@ void SplitNoteDeath(void)
 {
     SplitPlayer *p = RunningPlayer();
 
-    if (p != NULL)
+    if (p != NULL) {
         p->deaths++;
+        GameLog("split: %s died in room %d (%d deaths)", GetPlayerDisplayName(p->index), gCurrentLevel, p->deaths);
+    }
 }
 
 static void SplitPresent(SpriteWorldPtr spriteWorldP)
@@ -1369,8 +1399,7 @@ static void DrawPlayerOverlay(Split *s, SplitPlayer *p, Uint32 now)
     DrawText(s->font, small, GetPlayerDisplayName(p->index), x0 + 8 * unit, y0 + 66 * unit, 1, rgb[0], rgb[1],
              rgb[2], 0.9f);
     if (s->mode == kSplitModeRace) {
-        elapsed = (p->status == kPlayerFinished) ? p->finishMs
-                                                 : now - s->startTicks + (Uint32)p->deaths * kDeathPenaltyMs;
+        elapsed = (p->status == kPlayerFinished) ? p->finishMs : now - s->startTicks + PenaltyMs(s, p);
         FormatRaceTime(timeText, sizeof(timeText), elapsed);
         if (p->deaths > 0)
             snprintf(text, sizeof(text), "%s  (+%ds)", timeText, p->deaths * (kDeathPenaltyMs / 1000));
@@ -1768,6 +1797,7 @@ static void ReleasePlayer(Split *s, SplitPlayer *p)
 static void EndSplit(Split *s)
 {
     int outcome = s->end < 0 ? -s->end : s->end, i;
+    Uint32 teamMs;
     SplitPlayer *first = &s->players[s->firstLocal];
 
     for (i = 0; i < s->numPlayers; i++)
@@ -1797,6 +1827,13 @@ static void EndSplit(Split *s)
         return;
     if (outcome == kEndTeamWon) {
         MMPauseGameTimer();
+            // the team's time is the first one out's, the same on every computer (each game's own
+            // clock stops while its player pauses)
+        for (i = 0, teamMs = 0; i < s->numPlayers; i++)
+            if (s->players[i].status == kPlayerFinished && (teamMs == 0 || s->players[i].finishMs < teamMs))
+                teamMs = s->players[i].finishMs;
+        if (teamMs > 0)
+            gTimeSpentInMansion = first->baseSeconds + (long)(teamMs / 1000);
         CleanUpAfterGame();
         DoBeatTheMansionScreen(false);
     } else if (outcome == kEndTeamLost) {
@@ -1836,8 +1873,7 @@ static void ExchangeWithOtherComputers(Split *s)
     st.status = (Uint8)me->status;
     st.deaths = (Uint8)(me->deaths > 255 ? 255 : me->deaths);
     st.place = (Uint8)me->place;
-    st.elapsedMs = me->status == kPlayerFinished ? me->finishMs
-                                                 : now - s->startTicks + (Uint32)me->deaths * kDeathPenaltyMs;
+    st.elapsedMs = me->status == kPlayerFinished ? me->finishMs : now - s->startTicks + PenaltyMs(s, me);
     st.runningRoom = RoomSyncLocalRoom(me->index);
     st.roomMs = RoomSyncLocalRoomMs(me->index);
     NetRaceSendState(&st);
@@ -1861,6 +1897,7 @@ static void ExchangeWithOtherComputers(Split *s)
             if (st.status == kPlayerFinished && them->status != kPlayerFinished) {
                 them->status = kPlayerFinished;
                 them->finishMs = st.elapsedMs;
+                GameLog("split: %s (other computer) finished, %u ms", GetPlayerDisplayName(i), (unsigned)st.elapsedMs);
                 them->place = st.place;
                 if (s->mode == kSplitModeCoop && s->end == kEndNone)
                     s->end = kEndTeamWon;       // someone got out: the team has won
@@ -1873,6 +1910,7 @@ static void ExchangeWithOtherComputers(Split *s)
         if (gone && them->status != kPlayerFinished && them->status != kPlayerOut) {
             them->status = kPlayerOut;
             them->left = true;
+            GameLog("split: %s left the game", GetPlayerDisplayName(i));
             if (s->mode == kSplitModeCoop)
                 RoomSyncSetRemotePlayer(i, -1, 0);
         }

@@ -25,7 +25,7 @@ typedef struct MMDialog {
     struct MMDialog *parentP;
     // saved world state (outermost dialog only)
     float       saveZoomH, saveZoomV, saveOffsetH, saveOffsetV;
-    Boolean     fadeLayerWasVisible, wasPaused;
+    Boolean     fadeLayerWasVisible, textLayerWasVisible, wasPaused;
     TileChangeProcPtr saveTileChangeProc;
 } MMDialog;
 
@@ -123,6 +123,9 @@ static Boolean BeginDialog(MMDialog *d, float panelScale)
     else {
         d->fadeLayerWasVisible = gFadeToBlackSpriteLayerP->layerIsVisible;
         SWSetSpriteLayerVisible(gFadeToBlackSpriteLayerP, false);
+            // the results text (Mansion Complete...) is drawn above dialogs: out of the way
+        d->textLayerWasVisible = gTextSpriteLayerP->layerIsVisible;
+        SWSetSpriteLayerVisible(gTextSpriteLayerP, false);
         d->saveZoomH = gSpriteWorldP->zoomH;
         d->saveZoomV = gSpriteWorldP->zoomV;
         SWSetSpriteWorldZoom(gSpriteWorldP, 1.0f, 1.0f);
@@ -179,6 +182,7 @@ static void EndDialog(MMDialog *d)
     gSpriteWorldP->zoomH = d->saveZoomH;
     gSpriteWorldP->zoomV = d->saveZoomV;
     SWSetSpriteLayerVisible(gFadeToBlackSpriteLayerP, d->fadeLayerWasVisible);
+    SWSetSpriteLayerVisible(gTextSpriteLayerP, d->textLayerWasVisible);
     SWSetTileChangeProc(gSpriteWorldP, d->saveTileChangeProc);
     SWUpdateSpriteWorld(gSpriteWorldP, true);
     UnpauseAllSpriteLayers(gSpriteWorldP);
@@ -273,6 +277,8 @@ static short DialogFrame(MMDialog *d, SWPoint *mouseP, Boolean *mouseDownP)
     SWProcessSpriteWorld(gSpriteWorldP);
     SWAnimateSpriteWorld(gSpriteWorldP);
     ProcessSDLEvents();
+    if (NetGameActive())
+        NetPump();          // (a dialog during a game on several computers: the others go on)
     *mouseDownP = MMGetMouse(mouseP);
     SWConvertCoordinates(gSpriteWorldP, mouseP);
     if (!gSpriteWorldP->frameHasOccurred)

@@ -219,6 +219,8 @@ void ShowMissingMansionMessage(void);
 // The multiplayer screen (MMMultiplayerScreen.c)
 void EnterMultiplayerScreen(void);
 void TitleScreenWatchInvites(void);
+void GameLog(const char *format, ...);    ///< a line in the log, with the time (multiplayer events)
+void DoPlayersDialog(void);
 void TitleScreenStopWatchingInvites(void);
 void EnterMultiplayerScreenAgain(void);
 void HandleMultiplayerScreenCallback(void);

@@ -172,6 +172,23 @@ static struct {
 } gBrowse = { -1, false };
 
 /// A relay co-op game on several computers is being played (they run in lockstep).
+/// A line in the log (stdout: the log file in a test version, or the Mac's log), with the time
+/// of day: who joined or left, rooms, the team's items, saves, deaths, finishes...
+void GameLog(const char *format, ...)
+{
+    char text[400];
+    va_list args;
+    time_t now = time(NULL);
+    struct tm *t = localtime(&now);
+
+    va_start(args, format);
+    vsnprintf(text, sizeof(text), format, args);
+    va_end(args);
+    printf("[%02d:%02d:%02d.%03u] %s\n", t ? t->tm_hour : 0, t ? t->tm_min : 0, t ? t->tm_sec : 0,
+           (unsigned)(SDL_GetTicks() % 1000), text);
+    fflush(stdout);
+}
+
 Boolean NetGameActive(void)
 {
     return gNet.active && gNet.inGame && gNet.mode == kNetModeRelay;
@@ -1418,8 +1435,10 @@ Boolean NetHostGameOnline(Boolean isPublic)
     gHostCode[0] = 0;
     if (!FinishGathering(started))
         return false;
-    for (int p = 1; p < gNet.numPlayers; p++)
+    for (int p = 1; p < gNet.numPlayers; p++) {
         OnlineNoteRecentPlayer(gNet.ids[p], gNet.names[p]);
+        GameLog("online: %s (%s) is in the game, player %d", gNet.names[p], gNet.ids[p], p + 1);
+    }
     return true;
 }
 
@@ -1575,6 +1594,8 @@ Boolean NetClientWaitForStart(void)
             OnlineNoteRecentPlayer(gNet.ids[i], gNet.names[i]);
     if (gNet.online)
         OnlineNoteRecentPlayer(gNet.ids[0], gNet.names[0]);
+    GameLog("%s: joined %s's game as player %d of %d", gNet.online ? "online" : "network", gNet.names[0],
+            gNet.localPlayer + 1, gNet.numPlayers);
         // the host's settings for this game
     gNet.seed = GetU32(p);
     gDifficultySetting = (char)p[4];
@@ -2552,6 +2573,7 @@ void NetPeerLeftDuringGame(void)
         snprintf(message, sizeof(message), "%s (the host) left the game.", NetPlayerName(0));
     else
         snprintf(message, sizeof(message), "%s left the game.", who >= 0 ? NetPlayerName(who) : "A player");
+    GameLog("game ends: %s", message);
     MMDoCustomDialog(gSpriteWorldP, message, 3);
     gEndGame = true;
     told = false;

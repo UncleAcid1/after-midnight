@@ -667,10 +667,32 @@ Boolean IsRoomInsideCurrentView(short levelNumber)
     return false;
 }
 
+/// A sleeping hero's "Zzz"s stay out of map pictures: hidden for the picture (show false), then
+/// as they were (show true, with what the first call kept).
+static void ShowZzzzForMapPicture(Boolean show, Boolean *visible, int max)
+{
+    SpritePtr spriteP;
+    int n = 0;
+
+    for (spriteP = SWGetNextSprite(gTopSpriteLayerP, NULL); spriteP != NULL && n < max;
+         spriteP = SWGetNextSprite(gTopSpriteLayerP, spriteP)) {
+        if (spriteP->userData != kZzzzSprite)
+            continue;
+        if (show) {
+            SWSetSpriteVisible(spriteP, visible[n]);
+        } else {
+            visible[n] = spriteP->isVisible;
+            SWSetSpriteVisible(spriteP, false);
+        }
+        n++;
+    }
+}
+
 /// Caches the current room as it looks now (without Jack, his halo or the FPS display).
 void UpdateCurRoomPreviewInMapCache(SpritePtr heroP, short levelNumber)
 {
     CallBackPtr callBack;
+    Boolean zzzz[16];
 
     if (heroP == NULL)
         heroP = GetHeroSprite();
@@ -684,9 +706,11 @@ void UpdateCurRoomPreviewInMapCache(SpritePtr heroP, short levelNumber)
     callBack = gSpriteWorldP->postEraseCallBack;
     SWSetPostEraseCallBack(gSpriteWorldP, NULL);
     SWSetTileLayersVisible(gSpriteWorldP, 0, 6, true);
+    ShowZzzzForMapPicture(false, zzzz, 16);
     gTakingMapPicture = true;
     SWUpdateSpriteWorld(gSpriteWorldP, false);
     gTakingMapPicture = false;
+    ShowZzzzForMapPicture(true, zzzz, 16);
     AddCurrentRoomToMapCache(levelNumber);
     SWSetSpriteWorldAutoScaling(gSpriteWorldP, true);
     SWSetTileLayersVisible(gSpriteWorldP, 0, 5, false);
@@ -817,7 +841,7 @@ static void TakeSharedRoomPicture(short levelNumber)
 {
     SpritePtr heroP = GetHeroSprite(), s;
     CallBackPtr callBack;
-    Boolean heroWasVisible = false, haloVisible[8], fpsVisible[8];
+    Boolean heroWasVisible = false, haloVisible[8], fpsVisible[8], zzzz[16];
     int n;
 
     if (heroP == NULL)
@@ -836,9 +860,11 @@ static void TakeSharedRoomPicture(short levelNumber)
     callBack = gSpriteWorldP->postEraseCallBack;
     SWSetPostEraseCallBack(gSpriteWorldP, NULL);
     SWSetTileLayersVisible(gSpriteWorldP, 0, 6, true);
+    ShowZzzzForMapPicture(false, zzzz, 16);
     gTakingMapPicture = true;
     SWUpdateSpriteWorld(gSpriteWorldP, false);
     gTakingMapPicture = false;
+    ShowZzzzForMapPicture(true, zzzz, 16);
     AddCurrentRoomToMapCache(levelNumber);
     SWSetSpriteWorldAutoScaling(gSpriteWorldP, true);
     SWSetTileLayersVisible(gSpriteWorldP, 0, 5, false);

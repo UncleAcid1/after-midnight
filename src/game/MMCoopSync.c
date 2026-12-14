@@ -188,6 +188,8 @@ static void SendEventOp(const CoopEvent *e)
 {
     Uint8 *p;
 
+    GameLog("team: sent event %d (room %d, object %ld, action %d)", e->kind, e->room, e->objectID, e->action);
+
     if (!TeamNetRecording() || (p = OutRoom(28)) == NULL)
         return;
     p[0] = kOpEvent;
@@ -343,6 +345,8 @@ void CoopSyncReceiveOps(int from, const Uint8 *ops, int length)
             delta = (long)(Sint32)NetGetU32(ops + n + 2);
             switch (op) {
                 case kOpScore:
+                    if (delta >= 100 || delta <= -100)
+                        GameLog("team: player %d scored %ld", from + 1, delta);
                     gScore += delta;
                     gTeamNet.score += delta;
                     break;
@@ -351,6 +355,7 @@ void CoopSyncReceiveOps(int from, const Uint8 *ops, int length)
                     gTeamNet.secrets = (short)(gTeamNet.secrets + delta);
                     break;
                 case kOpItem:
+                    GameLog("team: player %d changed item %d by %ld", from + 1, index, delta);
                     if (index == kShieldItem) {
                         gTeamNet.shieldPickups += delta;   // given out by CoopGiveTeamShields
                         gTeamNet.shieldsSent += delta;
@@ -360,9 +365,11 @@ void CoopSyncReceiveOps(int from, const Uint8 *ops, int length)
                     }
                     break;
                 case kOpLantern:
+                    GameLog("team: player %d got the lantern", from + 1);
                     gObjects.hasLantern = gTeamNet.objects.hasLantern = true;
                     break;
                 default:
+                    GameLog("team: player %d got the backpack", from + 1);
                     gObjects.hasBackpack = gTeamNet.objects.hasBackpack = true;
                     break;
             }
@@ -383,11 +390,14 @@ void CoopSyncReceiveOps(int from, const Uint8 *ops, int length)
             e->y = NetGetF32(ops + n + 16);
             e->param = (int)(Sint32)NetGetU32(ops + n + 20);
             e->action = (short)NetGetU16(ops + n + 24);
+            GameLog("team: player %d's event %d (room %d, object %ld, action %d)", from + 1, e->kind, e->room,
+                    e->objectID, e->action);
             n += 28;
         } else if (op == kOpPedestal) {
             if (n + 5 > length)
                 break;
             gLastSavePedestalObjectID = gTeamNet.pedestal = (long)(Sint32)NetGetU32(ops + n + 1);
+            GameLog("team: player %d saved at pedestal %ld", from + 1, gLastSavePedestalObjectID);
             n += 5;
         } else {
             break;                  // unknown: the rest can't be read

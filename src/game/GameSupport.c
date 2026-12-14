@@ -1429,6 +1429,7 @@ short MMDoCustomDialog(SpriteWorldPtr spriteWorldP, const char *text, short dial
 enum {
     kOptionsOK = 0, kOptionsCancel = 1, kOptionsMusic = 5, kOptionsSofterMusic = 6, kOptionsSound = 7,
     kOptionsFullscreen = 8, kOptionsStretch = 9, kOptionsGamepad = 0x17, kOptionsControllers = 0x18,
+    kOptionsPlayers = 0x19,
     kOptionsTabOptions = 0xdf, kOptionsTabControls = 0xe0, kOptionsTabFun = 0xe3, kOptionsTabExtras = 0xe4
 };
 
@@ -1472,7 +1473,7 @@ void MMDoOptionsDialog(void)
     SWPoint mouse;
     float saveZoomH, saveZoomV, saveOffsetH, saveOffsetV, scaleH, scaleV;
     Boolean fadeLayerWasVisible, mouseDown, done, musicWasOn, wasFullscreenWindow, wasStretched;
-    Boolean openControllers = false;
+    Boolean openControllers = false, openPlayers = false;
     short button = -1;
     SWError err;
 
@@ -1564,6 +1565,10 @@ void MMDoOptionsDialog(void)
                 SetMusicVolume(GetMusicVolume());
             if (button == kOptionsGamepad && !IsGamepadInitialized())
                 InitGamePad();
+            if (button == kOptionsPlayers) {      // the same way
+                openPlayers = true;
+                button = kOptionsOK;
+            }
             if (button == kOptionsControllers) {
                     // keeps what's set here, then the Controllers menu, then back here
                 openControllers = true;
@@ -1629,6 +1634,10 @@ void MMDoOptionsDialog(void)
     NetSetStatus(gGameIsPaused ? kStatusPaused : kStatusPlaying);
     if (openControllers && !gQuitGame) {
         DoControllersDialog();
+        MMDoOptionsDialog();
+    }
+    if (openPlayers && !gQuitGame) {
+        DoPlayersDialog();
         MMDoOptionsDialog();
     }
 }
@@ -1715,6 +1724,9 @@ void AddOptionsItemsToOptionsDialog(SpriteLayerPtr layerP, SWRect *dialogRectP)
     AddCheckboxToOptionsDialog("Create replays of each game", 11, &gRecordMovies, layerP, checkboxScale, h, v);
     AddCheckboxToOptionsDialog("Family friendly (no blood)", 12, &gFamilyFriendly, layerP, checkboxScale, h,
                                (short)(scale * 60.0f + v));
+        // this version: the players met online, and friends
+    AddKeyBoxButtonToLayer(layerP, "Players & Friends...", kOptionsPlayers, (short)(h - scale * 10.0f),
+                           (short)(v + scale * 108.0f), (short)(scale * 440.0f), (short)(scale * 50.0f));
 }
 
 SpritePtr AddCheckboxToOptionsDialog(const char *text, short buttonIndex, Boolean *dataP, SpriteLayerPtr layerP,
