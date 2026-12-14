@@ -980,6 +980,7 @@ void SWProcessSpriteWorldForOneLayer(SpriteWorldPtr spriteWorldP, SpriteLayerPtr
 void SWProcessSpriteLayer(SpriteWorldPtr spriteWorldP, SpriteLayerPtr curSpriteLayerP)
 {
     SpritePtr spriteP, nextSpriteP;
+    long count = 0;
     unsigned long now = spriteWorldP->runningTimeCount, elapsed = spriteWorldP->millisecsSinceLastFrame;
 
     if (curSpriteLayerP->isPaused)
@@ -995,6 +996,14 @@ void SWProcessSpriteLayer(SpriteWorldPtr spriteWorldP, SpriteLayerPtr curSpriteL
     SWBeginDeferredSpriteDisposal();
     spriteP = curSpriteLayerP->headSpriteP;
     while (spriteP != NULL) {
+        if (++count > 20000) {      // a layer's list that loops: say so once and stop, not freeze
+            static SWBoolean told = false;
+            if (!told)
+                fprintf(stderr, "SpriteWorld: sprite layer %p loops (sprite %p, userData %ld); stopped\n",
+                        (void *)curSpriteLayerP, (void *)spriteP, (long)spriteP->userData);
+            told = true;
+            break;
+        }
         nextSpriteP = spriteP->nextSpriteP;
         SWProcessSpriteAt(spriteWorldP, spriteP, now, elapsed);
         if (spriteP->mountedSpriteP != NULL) {
@@ -1026,6 +1035,7 @@ static void SWProcessSpriteAt(SpriteWorldPtr w, SpritePtr s, unsigned long now, 
 {
     double moveInterval;
     long frameIndex;
+    int catchUps = 0;
 
     s->moveTimeAccum += (double)elapsed;
     if (s->pseudoMoveTimeInterval >= 0.0)
@@ -1043,12 +1053,23 @@ static void SWProcessSpriteAt(SpriteWorldPtr w, SpritePtr s, unsigned long now, 
         s->moveProcHasFired = false;
     }
 
+        // A time set from another world's clock (split screen: a sprite set up while in no layer
+        // takes the current world's, which can be ahead of its own) would make "now - then" wrap
+        // around and the catch-up below run practically forever: it counts from now instead.
+    if (s->timeOfLastFrameChange > now)
+        s->timeOfLastFrameChange = now;
+    if (s->timeOfLastMove > now)
+        s->timeOfLastMove = now;
         // Don't try to catch up on frames after a long pause.
     if ((unsigned long)(s->frameTimeInterval * 10) < now - s->timeOfLastFrameChange)
         s->timeOfLastFrameChange = now;
 
     while (s->frameTimeInterval >= 0 &&
            now - s->timeOfLastFrameChange >= (unsigned long)s->frameTimeInterval) {
+        if (++catchUps > 16) {      // (a frame proc that keeps resetting the time: no more this frame)
+            s->timeOfLastFrameChange = now;
+            break;
+        }
         if (s->frameTimeInterval == 0)
             s->timeOfLastFrameChange = now;
         else
