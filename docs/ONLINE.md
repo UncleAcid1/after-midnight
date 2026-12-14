@@ -172,11 +172,13 @@ without look-alikes, `ABCD-EFGH-JKLM` (`Player IDs.txt`). It's the profile's fri
 what multiplayer saves are filed under. Typing a code is forgiving: spaces, dashes, O for 0 and
 I or L for 1 are all accepted. Friends and recent players are per profile, in
 `Friends/<ID>.txt`. Adding a friend is one-sided (like following): they see your private games
-once they add you back.
+once they add you back. Multiplayer > Online > Friends opens the Players & Friends screen
+(`MMFriendsScreen.c`): a friend who hosts has a Join button there, which goes straight into
+their game.
 
 **Moving to another computer.** The ID belongs to the profile, so a player keeps theirs: on the
-new computer, Multiplayer > Friends > "Use my code from another computer..." takes the old
-code. The profile's friends file and team saves are renamed to it; copy the old computer's
+new computer, the "Moved from another computer?" link on the Players & Friends profile card
+(Options > Players & Friends, or Multiplayer > Online > Friends) takes the old code. The profile's friends file and team saves are renamed to it; copy the old computer's
 `Multiplayer Saves` folder (next to the preferences) across too, and the team's saves carry on
 there.
 
