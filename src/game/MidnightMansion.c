@@ -1163,6 +1163,10 @@ void DebugAutoStart(void)
     short n;
 
     DebugUseProfile();
+    if (getenv("MM_DEBUG_FRIENDS") != NULL) {   // testing aid: open the Friends screen at once
+        DoFriendsScreen();
+        return;
+    }
     if (DebugOnlineStart())
         return;
     if (autoStart == NULL && net != NULL && strncmp(net, "host-online:", 12) == 0)

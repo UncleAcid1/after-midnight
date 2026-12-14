@@ -423,6 +423,7 @@ static void Card(Rect b, float r, float border, Color edge, Color top, Color bot
     RoundRect(Inset(b, border), r - border, top, bottom);
 }
 
+
 static void Fill(Rect b, Color c)
 {
     glDisable(GL_TEXTURE_2D);
@@ -613,6 +614,17 @@ static const Color kGold = RGB(0xf2cd6a), kGoldDark = RGB(0xa8782a), kInk = RGB(
                    kOnline = RGB(0x46c84a), kHosting = RGB(0xff9a1f), kOffline = RGB(0xa9a199),
                    kLilac = RGB(0xc9b8e8);
 
+/// What the keys or a controller have chosen: a pulsing gold ring and glow behind it (drawn
+/// first; a glow alone is lost on the parchment).
+static void FocusRing(Rect b, float r, float alpha)
+{
+    float pulse = Pulse(5);
+    Rect ring = Inset(b, -5 - pulse * 1.5f);
+
+    Glow(ring, 12, Alpha(kGoldDark, alpha * (0.45f + 0.35f * pulse)));
+    RoundRect(ring, r + 5, Alpha(Bright(kGold, 1.08f), alpha), Alpha(kGoldDark, alpha));
+}
+
 /// The glossy buttons of the era: a gradient, a darker lip under it, a shine on top.
 static void Button(int id, Rect b, const char *label, int style, Boolean enabled, float alpha, float textSize)
 {
@@ -633,7 +645,7 @@ static void Button(int id, Rect b, const char *label, int style, Boolean enabled
     }
     lip = Bright(bottom, 0.62f);
     if (Focused(id))
-        Glow(b, 10, Alpha(kGold, alpha * (0.55f + 0.45f * Pulse(5))));
+        FocusRing(R(b.x0, b.y0 + press, b.x1, b.y1), r, alpha);
     Shadow(b, 5, alpha * 0.35f);
     RoundRect(R(b.x0, b.y0 + 4, b.x1, b.y1), r, Alpha(lip, alpha), Alpha(lip, alpha));
     RoundRect(body, r, Alpha(Bright(top, 1.05f), alpha), Alpha(bottom, alpha));
@@ -653,7 +665,7 @@ static void CloseButton(int id, float x, float y, float radius, float alpha, Boo
 
     AddTarget(id, Inset(b, -4), true);
     if (Focused(id))
-        Glow(b, 9, Alpha(kGold, alpha * (0.5f + 0.5f * Pulse(5))));
+        FocusRing(b, radius, alpha);
     Shadow(b, 4, a * 0.4f);
     Disc(x, y, radius, Alpha(edge, a));
     Disc(x, y, radius - 2.5f, Alpha(fill, a));
@@ -912,8 +924,10 @@ static void DrawProfileCard(float alpha)
         // a pin
     Disc(286, 254, 8, Alpha(Hex(0x8e1d1d), alpha));
     Disc(284, 252, 3, Alpha(Hex(0xff8a7a), alpha));
+    Shadow(R(343, 296, 397, 314), 4, alpha * 0.35f);
+    RoundRect(R(343, 296, 397, 314), 9, Alpha(Hex(0x4a2f6e), alpha), Alpha(Hex(0x2c1a45), alpha));
+    TextAt(gFS.font, 11, "LEVEL", 370, 310, 1, Alpha(Hex(0xf3d27a), alpha), 0, 0);
     LevelStar(370, 262, 66, PlayerLevel(s), alpha);
-    TextAt(gFS.font, 11, "LEVEL", 370, 306, 1, Alpha(kInkSoft, alpha), 0, 0);
 
     SWCopyPascalStringToCString((ConstStringPtr)gCurrentPlayerName, name);
     TextAt(gFS.font, 28, name[0] ? name : "Player", 285, 488, 1, Alpha(kInk, alpha), 0, 290);
@@ -955,7 +969,7 @@ static void DrawProfileCard(float alpha)
         Boolean lit = Lit(kIDRemovePicture);
         AddTarget(kIDRemovePicture, link, true);
         if (Focused(kIDRemovePicture))
-            Glow(link, 6, Alpha(kGold, alpha * 0.6f));
+            FocusRing(Inset(link, 3), 10, alpha * 0.6f);
         Text(14, "Remove picture", 285, 809, 1, Alpha(lit ? Hex(0xb03a2e) : kInkSoft, alpha));
         if (lit)
             Fill(R(232, 812, 338, 813), Alpha(Hex(0xb03a2e), alpha));
@@ -970,7 +984,7 @@ static void DrawTab(int id, Rect b, const char *label, Boolean active, float alp
 
     AddTarget(id, b, true);
     if (Focused(id))
-        Glow(b, 8, Alpha(kGold, alpha * (0.5f + 0.5f * Pulse(5))));
+        FocusRing(R(b.x0, b.y0 + 2, b.x1, b.y1 - 2), 10, alpha);
     if (active)
         RoundRect(R(b.x0, b.y0, b.x1, b.y1 + 14), 12, Alpha(kParchTop, alpha), Alpha(kParchTop, alpha));
     else
@@ -991,6 +1005,8 @@ static void DrawPersonCard(int slot, const Person *q, int index, Rect b, float a
 
     (void)slot;
     b = Offset(b, 0, -lift);
+    if (Focused(kIDCardButton | index) || Focused(kIDCardRemove | index))
+        FocusRing(b, 12, alpha);
     Shadow(b, litCard ? 12 : 8, alpha * (litCard ? 0.45f : 0.3f));
     Card(b, 12, 1.5f, Alpha(litCard ? Hex(0xe0b85a) : Hex(0xdccba2), alpha), Alpha(kWhite, alpha),
          Alpha(Hex(0xfbf3e3), alpha));
@@ -1044,8 +1060,9 @@ static void DrawAddCard(Rect b, float alpha)
 
     AddTarget(kIDAddByCode, b, true);
     if (Focused(kIDAddByCode))
-        Glow(b, 10, Alpha(kGold, alpha * (0.5f + 0.5f * Pulse(5))));
-    RoundRect(b, 12, Alpha(lit ? Hex(0xfffaf0) : Hex(0xf3e7cb), alpha * 0.9f), Alpha(Hex(0xeadbb8), alpha * 0.9f));
+        FocusRing(b, 12, alpha);
+    RoundRect(b, 12, Alpha(lit ? Hex(0xfffaf0) : Hex(0xf3e7cb), alpha * (Focused(kIDAddByCode) ? 1 : 0.9f)),
+              Alpha(Hex(0xeadbb8), alpha * (Focused(kIDAddByCode) ? 1 : 0.9f)));
     Dashes(Inset(b, 5), Alpha(Hex(0xb89a5a), alpha));
     Disc(cx, b.y0 + 72, 34 + (lit ? 3 : 0) + pulse * 2, Alpha(Hex(0x6cc644), alpha));
     Disc(cx, b.y0 + 72, 30 + (lit ? 3 : 0), Alpha(Hex(0x4fa82e), alpha));
@@ -1085,8 +1102,10 @@ static void DrawFriendsPage(float alpha)
     RoundRect(content, 14, Alpha(kParchTop, alpha), Alpha(kParchBottom, alpha));
 
     if (gFS.numPeople == 0 && gFS.tab == kTabPlayed) {
-        Text(26, "Nobody yet!", 813, 440, 1, Alpha(kInk, alpha));
-        Paragraph(17, "Play online, and the people you meet show up here: add them as friends to see when they're on.",
+        Text(26, gFS.numFriends > 0 ? "All caught up!" : "Nobody yet!", 813, 440, 1, Alpha(kInk, alpha));
+        Paragraph(17, gFS.numFriends > 0
+                      ? "Everyone you've played with is a friend now. Play online to meet more people."
+                      : "Play online, and the people you meet show up here: add them as friends to see when they're on.",
                   813, 480, 520, 24, Alpha(kInkSoft, alpha));
     } else {
         gFS.gridPage = (int)Clamp((float)gFS.gridPage, 0, (float)(pages - 1));
@@ -1109,9 +1128,9 @@ static void DrawFriendsPage(float alpha)
         // pages, and the lobby's word
     if (pages > 1) {
         snprintf(label, sizeof(label), "Page %d of %d", gFS.gridPage + 1, pages);
-        Button(kIDPagePrev, R(722, 786, 772, 826), "<", kStyleGold, gFS.gridPage > 0, alpha, 22);
+        Button(kIDPagePrev, R(686, 786, 736, 826), "<", kStyleGold, gFS.gridPage > 0, alpha, 22);
         Text(17, label, 813, 813, 1, Alpha(kInk, alpha));
-        Button(kIDPageNext, R(854, 786, 904, 826), ">", kStyleGold, gFS.gridPage < pages - 1, alpha, 22);
+        Button(kIDPageNext, R(890, 786, 940, 826), ">", kStyleGold, gFS.gridPage < pages - 1, alpha, 22);
     }
     if (OnlineFailed())
         TextAt(gFS.font, 13, OnlineError()[0] ? OnlineError() : "Can't reach the lobby.", 1136, 820, 2,
@@ -1200,8 +1219,10 @@ static void DrawPickerPage(float alpha)
             AddTarget(id, b, true);
             if (gFS.numWanted < (int)SDL_arraysize(gFS.wanted))
                 gFS.wanted[gFS.numWanted++] = index;
-            if (Focused(id) || lit)
-                Glow(pic, 12, Alpha(kGold, a * (Focused(id) ? 0.5f + 0.5f * Pulse(5) : 0.8f)));
+            if (Focused(id))
+                FocusRing(Inset(pic, -3), 15, a);
+            else if (lit)
+                Glow(pic, 12, Alpha(kGold, a * 0.8f));
             Shadow(pic, 8, a * 0.5f);
             if (t->texture != 0) {
                 RoundRect(Inset(pic, -3), 15, Alpha(kWhite, a), Alpha(Hex(0xe8e1d4), a));
@@ -1231,9 +1252,9 @@ static void DrawPickerPage(float alpha)
     }
     if (pages > 1) {
         snprintf(label, sizeof(label), "Page %d of %d", gFS.photoPage + 1, pages);
-        Button(kIDPagePrev, R(548, 786, 598, 826), "<", kStyleGold, gFS.photoPage > 0, alpha, 22);
+        Button(kIDPagePrev, R(512, 786, 562, 826), "<", kStyleGold, gFS.photoPage > 0, alpha, 22);
         Text(17, label, 640, 813, 1, Alpha(kParchTop, alpha));
-        Button(kIDPageNext, R(682, 786, 732, 826), ">", kStyleGold, gFS.photoPage < pages - 1, alpha, 22);
+        Button(kIDPageNext, R(718, 786, 768, 826), ">", kStyleGold, gFS.photoPage < pages - 1, alpha, 22);
     }
     Button(kIDLookAgain, R(1000, 786, 1156, 826), "Look Again", kStyleBlue, true, alpha, 16);
     if (gFS.problem[0])
@@ -1320,10 +1341,11 @@ static void DrawCropPage(float alpha)
         Fill(R(box.x0, box.y1 - 2, box.x1, box.y1), line);
         Fill(R(box.x0, box.y0, box.x0 + 2, box.y1), line);
         Fill(R(box.x1 - 2, box.y0, box.x1, box.y1), line);
-        Fill(R(box.x0 + w3, box.y0, box.x0 + w3 + 1, box.y1), thin);
-        Fill(R(box.x0 + 2 * w3, box.y0, box.x0 + 2 * w3 + 1, box.y1), thin);
-        Fill(R(box.x0, box.y0 + w3, box.x1, box.y0 + w3 + 1), thin);
-        Fill(R(box.x0, box.y0 + 2 * w3, box.x1, box.y0 + 2 * w3 + 1), thin);
+        float lw = 1.0f / gScale + 0.5f;        // at least a pixel wide at any window size
+        Fill(R(box.x0 + w3, box.y0, box.x0 + w3 + lw, box.y1), thin);
+        Fill(R(box.x0 + 2 * w3, box.y0, box.x0 + 2 * w3 + lw, box.y1), thin);
+        Fill(R(box.x0, box.y0 + w3, box.x1, box.y0 + w3 + lw), thin);
+        Fill(R(box.x0, box.y0 + 2 * w3, box.x1, box.y0 + 2 * w3 + lw), thin);
         Fill(R(box.x0 - 2, box.y0 - 2, box.x0 + hl, box.y0 + ht), Alpha(kGold, alpha));
         Fill(R(box.x0 - 2, box.y0 - 2, box.x0 + ht, box.y0 + hl), Alpha(kGold, alpha));
         Fill(R(box.x1 - hl, box.y0 - 2, box.x1 + 2, box.y0 + ht), Alpha(kGold, alpha));
