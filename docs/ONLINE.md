@@ -67,7 +67,7 @@ or Documents):
 - **Update Midnight Mansion Server**: double-click after getting a new version of the game's
   folder: it copies the newest server files to the server and reinstalls (bans and settings
   are kept), then refreshes the shortcuts. It uses the newest copy of the folder on the
-  Desktop, in Downloads or Documents (and `git pull`s it first if it's a git checkout).
+  Desktop, in Downloads or Documents (and `git pull`s it first if it's a git checkout and git is installed; it never asks for Xcode).
 
 Otherwise, on the server (in the SSH window) type `mmhd-admin`. It's a plain screen that updates every
 second:

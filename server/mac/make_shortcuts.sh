@@ -235,7 +235,15 @@ if ! find_game_folder; then
     finish
 fi
 echo "Game folder: $GAME_FOLDER"
-if [ -d "$GAME_FOLDER/.git" ] && command -v git >/dev/null; then
+# git, unless it's Apple's stand-in (/usr/bin/git without the developer tools), which would ask
+# to install Xcode's command-line tools instead of running
+real_git() {
+    local g
+    g="$(command -v git)" || return 1
+    [ "$g" != /usr/bin/git ] && return 0
+    xcode-select -p >/dev/null 2>&1
+}
+if [ -d "$GAME_FOLDER/.git" ] && real_git; then
     echo "Getting the newest version (git pull)..."
     git -C "$GAME_FOLDER" pull --ff-only || echo "(couldn't pull; using the files as they are)"
 fi
