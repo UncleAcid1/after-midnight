@@ -11,6 +11,21 @@ session below). All of it is pushed. The owner's priority is **Arcade Split Scre
 
 Done, newest first (all pushed on `claude/sweet-bell-85o86u`):
 
+- **A first Windows version** (`18b488ce`): MinGW-w64 cross-build
+  (`platform/windows/mingw-w64.cmake`), a GitHub Actions job that uploads a zip (exe, SDL2.dll,
+  Game Data, Game Data Extras). Winsock shims in `src/windows/WinNet.{h,c}` (macros over
+  `socket`/`connect`/`select`/`getifaddrs`...; `windows.h` is never included in game files, its
+  names clash: `GetObject`, `DrawText`, `FillRect`...), Fibers in `MMCoroutine.c`, MinGW's
+  `__data_start__`/`__bss_end__` in `MMSplit.c`, `MMIsFileInFolder` where `d_type` is missing,
+  a log + crash handler in `%APPDATA%\ActionSoft\Midnight Mansion\`. **Never run**: Wine
+  crashes in wineserver in cloud containers. The owner tests it in CrossOver.
+- **PS3 speed** (`dcf359f4`): a desktop profile shows the game itself is cheap (~0.3 ms a
+  split-screen frame); the PS3 can't be measured here, so its log now has a per-frame timing
+  line, and `MM_PS3_PIPELINE=1` (opt-in) overlaps the PPU and RSX by a frame. Ask the owner for
+  a log with and without it before making it the default.
+- **Host-to-guest fuzzing**: a proxy mutating and injecting messages between a real host and an
+  ASan/UBSan guest, 12 sessions in all three modes: no sanitizer reports. It found that a guest
+  accepted a new start or player list mid-game; now ignored after the start.
 - **Online accounts by computer ID** (`Accounts` in `server/mmhd_lobby.py`, `accounts.json`):
   a friend code belongs to the first computer that used it (others are refused, older games
   told to update); Get a New ID sends `"forget"` with the old ID (kept in `Machine ID.txt` until
@@ -214,7 +229,7 @@ Newest first. Commits on `claude/sharp-pasteur-at2grn`:
 6. Untested handoff items below, then the old plan (leaving mid-game, hardening, custom mansion
    browser, speed).
 
-(Items 1-6 are done; what's left: speed, Windows, RPCS3 checks.)
+(Items 1-6 are done; speed and Windows done as far as a cloud session can (see above); what's left: RPCS3 / real PS3 and CrossOver checks.)
 
 ## For the owner (Thom), when this is released
 
