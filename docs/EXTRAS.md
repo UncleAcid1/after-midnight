@@ -85,12 +85,23 @@ opens the Controllers menu.
 | Arcade Split Screen | 2-4 at once, one shared mansion | split screen, or 2-4 computers |
 | Ghost Race | 2-4 at once, a race, each in their own copy of the mansion | split screen, or 2-4 computers |
 
-Characters: **Jack**, **Henry**, **Jack 2** and **Henry 2**; players 1-4 start as those, and
-anyone can pick any of them. Jack 2 (a darker Jack) and Henry 2 (Henry) are placeholders until
-they have their own art. Sprites: `extras/Sprites/playerN/` (N = 2 Henry, 3 Jack 2,
-4 Henry 2) holding `00128.png` (Jack's sheet), `00130.png` (save statue) and `00131.png`
-(caught in a web), the same sizes and layout as Jack's; drop new art over them. A missing file
-falls back to Henry's (for Henry 2), then to Jack's.
+Characters: each place has its own. Player 1 is **Jack**; players 2-4 are **Clover** (green
+shirt, yellow bandana), **Ember** (orange-red shirt, blue bandana) and **Frost** (white shirt,
+purple bandana): Jack's sprites with only the clothes recoloured, made by
+`tools/recolor_players.py` into `extras/Sprites/player2-4/`. The same on every computer.
+
+**Henry Malone** (by Thom Yorke, art still in progress) is an optional character: player 2 of a
+**2-player** game may play him instead of Clover. On the Multiplayer screen click player 2's
+character (or move to it and press Return / A / Cross). The choice is remembered
+(`character_2` in `Saves/Multiplayer.txt`); on a computer that joins someone else's game it
+says who you'd like to be if you're player 2 of two. 3- and 4-player games always use Clover.
+His art is in `extras/Sprites/henry/`; poses not drawn yet still show Jack.
+
+Each character folder holds `00128.png` (Jack's sheet), `00130.png` (save statue) and
+`00131.png` (caught in a web), the same sizes and layout as Jack's. A missing file falls back
+to Jack's. Name colours and trails: Jack amber and gold dust, Clover green, Ember rising
+orange embers, Frost pale lilac frost, Henry emerald and cyan sparkles. Testing aid:
+`MM_DEBUG_CHARACTER_2=4` with `MM_DEBUG_SPLIT=coop:2` makes player 2 Henry.
 
 In any multiplayer game a death bursts a cloud of smoke where the player fell (Options → Extras →
 Smoke in multiplayer turns it off) and tolls a bell at 40% volume: `extras/Sounds/bell.ogg`, `.wav` or `.mp3` (sound effects can be MP3 now).
@@ -146,8 +157,8 @@ pedestal where the team saved last, in everyone's copy.
 
 **Ghost Race**: everyone plays their own copy of the mansion — a key turned or a switch
 flipped on your screen does nothing to anyone else's. Rivals in the same room show as ghosts,
-45% see-through and tinted (Jack's characters leave amber and gold dust, Henry's emerald and
-cyan sparkles), with their names above them; they can't touch anything of yours. Each view
+45% see-through and tinted (each character leaves their own trail: Jack gold dust, Clover green,
+Ember embers, Frost frost, Henry emerald and cyan sparkles), with their names above them; they can't touch anything of yours. Each view
 shows its race time; every life lost adds 15 seconds. Finishing shows your place; when everyone
 has finished (or run out of lives) the results are shown, fastest first.
 

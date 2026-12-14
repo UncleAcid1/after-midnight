@@ -120,6 +120,7 @@ typedef struct NetSession {
     char    names[kMaxPlayers][64];
     char    ids[kMaxPlayers][16];
     Uint8   characters[kMaxPlayers];
+    Uint8   wanted[kMaxPlayers];        ///< host: the character each player asked for (their hello)
     Boolean left[kMaxPlayers];
     Uint8   beaten[kMaxPlayers];        ///< has each player beaten this mansion (Nine Lives, Espresso)
     NetRaceState states[kMaxPlayers];   ///< race: where each player is
@@ -484,6 +485,9 @@ static void SendRoster(void)
     Uint8 payload[2 + kMaxPlayers * 80];
     int i, p, n, len;
 
+        // each place's character, from what its player asked for (Henry only as player 2 of two)
+    for (p = 0; p < gNet.numPlayers; p++)
+        gNet.characters[p] = (Uint8)ResolvePlaceCharacter(p, gNet.numPlayers, gNet.wanted[p]);
     for (i = 0; i < gNet.numLinks; i++) {
         NetLink *link = &gNet.links[i];
         if (link->player < 0)
@@ -514,7 +518,8 @@ static void SetLocalPlayerEntry(int player)
     SWCopyPascalStringToCString((ConstStringPtr)gCurrentPlayerName, name);
     snprintf(gNet.names[player], sizeof(gNet.names[player]), "%.63s", name);
     snprintf(gNet.ids[player], sizeof(gNet.ids[player]), "%s", OnlineMyID());
-    gNet.characters[player] = (Uint8)(player < kNumCharacters ? player : 0);    // a player's place decides
+    gNet.wanted[player] = (Uint8)GetPreferredCharacter();
+    gNet.characters[player] = (Uint8)ResolvePlaceCharacter(player, 2, gNet.wanted[player]);
 }
 
 /// Host, before the game: a guest went away; the ones after them move up.
@@ -531,7 +536,7 @@ static void RemoveGuestBeforeStart(int linkIndex)
     for (p = player; p < gNet.numPlayers - 1; p++) {
         memcpy(gNet.names[p], gNet.names[p + 1], sizeof(gNet.names[p]));
         memcpy(gNet.ids[p], gNet.ids[p + 1], sizeof(gNet.ids[p]));
-        gNet.characters[p] = (Uint8)(p < kNumCharacters ? p : 0);
+        gNet.wanted[p] = gNet.wanted[p + 1];
     }
     gNet.numPlayers--;
     for (i = 0; i < gNet.numLinks; i++)
@@ -609,7 +614,7 @@ static void HandleMessage(NetLink *link, int from, Uint8 type, const Uint8 *payl
                 break;
             p = gNet.numPlayers++;
             link->player = p;
-            gNet.characters[p] = (Uint8)(p < kNumCharacters ? p : 0);  // their place, not their choice
+            gNet.wanted[p] = payload[1];        // (SendRoster decides what their place allows)
             snprintf(gNet.ids[p], sizeof(gNet.ids[p]), "%.14s", (const char *)payload + 2);
             snprintf(gNet.names[p], sizeof(gNet.names[p]), "%.*s", length - 16 > 63 ? 63 : length - 16,
                      (const char *)payload + 16);
@@ -908,7 +913,7 @@ static void SendHello(void)
     if (len > 63)
         len = 63;
     payload[0] = kNetVersion;
-    payload[1] = (Uint8)GetPlayerCharacter(0);
+    payload[1] = (Uint8)GetPreferredCharacter();     // who this player would like to be
     memcpy(payload + 2, OnlineMyID(), 14);
     memcpy(payload + 16, name, len);
     SendMessage(kMsgHello, payload, (Uint16)(len + 16));

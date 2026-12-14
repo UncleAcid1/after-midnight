@@ -63,9 +63,6 @@ if(APPLE)
             "$<TARGET_BUNDLE_CONTENT_DIR:MidnightMansionHD>/Resources/Game Data"
     COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_SOURCE_DIR}/extras"
             "$<TARGET_BUNDLE_CONTENT_DIR:MidnightMansionHD>/Resources/Game Data Extras"
-    # (Henry's unfinished art stays out of the game)
-    COMMAND ${CMAKE_COMMAND} -E remove_directory
-            "$<TARGET_BUNDLE_CONTENT_DIR:MidnightMansionHD>/Resources/Game Data Extras/Sprites/henry-wip"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "${MM_ICON}"
             "$<TARGET_BUNDLE_CONTENT_DIR:MidnightMansionHD>/Resources/mm_icon.icns"
     COMMAND "${CMAKE_SOURCE_DIR}/platform/macos/bundle_libs.sh" "$<TARGET_BUNDLE_DIR:MidnightMansionHD>"

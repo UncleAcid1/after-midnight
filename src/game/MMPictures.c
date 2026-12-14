@@ -485,10 +485,9 @@ static void MakeDefaults(void)
         const char *found = NULL;
         SDL_Surface *sheet = NULL, *rgba = NULL;
         const float *color = GetCharacterColor(c);
-        int ch;
 
-        for (ch = c; ch >= 1 && found == NULL; ch = (ch == kCharacterHenry2) ? kCharacterHenry : 0) {
-            snprintf(rel, sizeof(rel), "Sprites/player%d/00128.png", ch + 1);
+        if (GetCharacterSpriteFolder(c) != NULL) {
+            snprintf(rel, sizeof(rel), "Sprites/%s/00128.png", GetCharacterSpriteFolder(c));
             found = GetExtrasFilePath(rel);
         }
         if (found != NULL)
@@ -538,7 +537,7 @@ int PictureDefaultCharacter(const char *id)
 
     for (; id != NULL && *id; id++)
         h = (h ^ (Uint8)*id) * 16777619u;
-    return (int)(h % kNumCharacters);
+    return (int)(h % kNumPlaceCharacters);         // (Jack, Clover, Ember or Frost)
 }
 
 static CachedPicture *Find(const char *id, Boolean add)

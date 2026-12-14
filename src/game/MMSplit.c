@@ -2052,11 +2052,13 @@ static float Random01(void)
     return (float)(rand() % 1000) / 1000.0f;
 }
 
-/// Jack's dust is amber and gold; Henry's sparkles are emerald and cyan.
+/// Each character's trail: Jack's dust is amber and gold, Clover's leaf green, Ember's embers
+/// orange-red and they rise, Frost's frost pale lilac and white; Henry's sparkles are emerald and
+/// cyan and rise high.
 static void SpawnTrail(int character, float x, float y)
 {
     Particle *pt;
-    Boolean henry = character == kCharacterHenry || character == kCharacterHenry2;
+    Boolean henry = character == kCharacterHenry, light = Random01() < 0.5f;
 
     if (gNumParticles >= kMaxParticles)
         return;
@@ -2064,18 +2066,35 @@ static void SpawnTrail(int character, float x, float y)
     pt->x = x + (Random01() - 0.5f) * 10;
     pt->y = y - Random01() * 6;
     pt->vx = (Random01() - 0.5f) * 12;
-    pt->vy = henry ? -10 - Random01() * 18 : -4 - Random01() * 8;
+    pt->vy = henry ? -10 - Random01() * 18 : character == kCharacterEmber ? -8 - Random01() * 12 :
+             character == kCharacterFrost ? -2 - Random01() * 4 : -4 - Random01() * 8;
     pt->maxLife = pt->life = 0.5f + Random01() * 0.5f;
-    if (henry) {
-        Boolean cyan = Random01() < 0.5f;
-        pt->r = cyan ? 0.45f : 0.30f;
-        pt->g = 1.0f;
-        pt->b = cyan ? 1.0f : 0.60f;
-    } else {
-        Boolean gold = Random01() < 0.5f;
-        pt->r = 1.0f;
-        pt->g = gold ? 0.85f : 0.65f;
-        pt->b = gold ? 0.35f : 0.20f;
+    switch (character) {
+        case kCharacterHenry:
+            pt->r = light ? 0.45f : 0.30f;
+            pt->g = 1.0f;
+            pt->b = light ? 1.0f : 0.60f;
+            break;
+        case kCharacterClover:
+            pt->r = light ? 0.70f : 0.35f;
+            pt->g = 1.0f;
+            pt->b = light ? 0.45f : 0.25f;
+            break;
+        case kCharacterEmber:
+            pt->r = 1.0f;
+            pt->g = light ? 0.60f : 0.32f;
+            pt->b = light ? 0.20f : 0.10f;
+            break;
+        case kCharacterFrost:
+            pt->r = light ? 0.95f : 0.75f;
+            pt->g = light ? 0.95f : 0.72f;
+            pt->b = 1.0f;
+            break;
+        default:
+            pt->r = 1.0f;
+            pt->g = light ? 0.85f : 0.65f;
+            pt->b = light ? 0.35f : 0.20f;
+            break;
     }
 }
 

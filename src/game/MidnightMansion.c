@@ -1242,7 +1242,7 @@ void StartGameNoEditor(void)
 #endif
         const char *names = getenv("MM_DEBUG_PROFILES");    // "Ann,Bob": the players' profiles
         char profiles[kMaxPlayers][64];
-        int k;
+        int k, characters[kMaxPlayers] = { kCharacterJack, kCharacterClover, kCharacterEmber, kCharacterFrost };
 
         memset(profiles, 0, sizeof(profiles));
         for (k = 0; names != NULL && k < kMaxPlayers && *names; k++) {
@@ -1250,7 +1250,9 @@ void StartGameNoEditor(void)
             snprintf(profiles[k], sizeof(profiles[k]), "%.*s", (int)(len < 63 ? len : 63), names);
             names += len + (names[len] == ',');
         }
-        SetMultiplayerPlayers(n, getenv("MM_DEBUG_PROFILES") != NULL ? profiles : NULL, NULL, !relay);
+        if (getenv("MM_DEBUG_CHARACTER_2") != NULL)          // e.g. 4: player 2 is Henry (2 players only)
+            characters[1] = atoi(getenv("MM_DEBUG_CHARACTER_2"));
+        SetMultiplayerPlayers(n, getenv("MM_DEBUG_PROFILES") != NULL ? profiles : NULL, characters, !relay);
         SetMultiplayerInputs(pads ? kPads : NULL);
         if (!relay) {
             SplitConfigure(strncmp(split, "race", 4) == 0 ? kSplitModeRace : kSplitModeCoop, n, pads ? kPads : NULL);

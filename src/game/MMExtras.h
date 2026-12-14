@@ -201,8 +201,16 @@ Boolean IsLocalRelayGame(void);
 void MultiplayerSplitPlayerStarting(int player);
 void MultiplayerSplitEnded(void);
 int  GetActivePlayer(void);
-/// Characters players can choose. Jack 2 and Henry 2 are placeholders until they get their own art.
-enum { kCharacterJack, kCharacterHenry, kCharacterJack2, kCharacterHenry2, kNumCharacters };
+/// The characters. Each place has its own (player 1 Jack, 2 Clover, 3 Ember, 4 Frost: Jack's sprites
+/// recoloured); some places may also choose an optional character (today: Henry, for player 2 in a
+/// 2-player game). The numbers are saved and sent over the network: add new ones at the end.
+enum { kCharacterJack, kCharacterClover, kCharacterEmber, kCharacterFrost, kCharacterHenry, kNumCharacters };
+enum { kNumPlaceCharacters = 4 };       ///< one per place, in place order
+int  PlaceCharacterChoices(int player, int numPlayers, int *choices);
+int  ResolvePlaceCharacter(int player, int numPlayers, int wanted);
+int  GetPreferredCharacter(void);
+void SetPreferredCharacter(int character);
+const char *GetCharacterSpriteFolder(int character);
 const char *GetCharacterName(int player);
 const char *GetCharacterNameByIndex(int character);
 int  GetPlayerCharacter(int player);

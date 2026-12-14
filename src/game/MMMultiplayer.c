@@ -43,8 +43,12 @@ static PlayerSprites gPlayerSprites[kNumCharacters];     ///< by character
 static struct { Sint32 objectID; short player; } gWebVictims[64];
 static int gNumWebVictims = 0;
 
-/// Jack 2 and Henry 2 are placeholders (darker Jack, and Henry's sprites) until their own art exists.
-static const char *kCharacterNames[kNumCharacters] = { "Jack", "Henry", "Jack 2", "Henry 2" };
+static const char *kCharacterNames[kNumCharacters] = { "Jack", "Clover", "Ember", "Frost", "Henry" };
+/// Their sprites, in extras/Sprites/<folder>/ (NULL: Jack's own, from the game data).
+static const char *kCharacterFolders[kNumCharacters] = { NULL, "player2", "player3", "player4", "henry" };
+
+/// On this computer: who player 2 would rather be, when a 2-player game lets them choose.
+static int gPreferredCharacter = kCharacterClover;
 
 int GetNumPlayers(void)
 {
@@ -62,20 +66,61 @@ Boolean IsRelayGame(void)
     return gMulti.numPlayers > 1 && !gMulti.split;
 }
 
-/// Each player's character follows their place: player 1 Jack, players 2-4 the recoloured Jacks
-/// (extras/Sprites/player2-4). The same on every computer, whatever was chosen or saved before.
+/// Each place has its own character: player 1 Jack, players 2-4 Clover, Ember and Frost (Jack's
+/// sprites recoloured, extras/Sprites/player2-4).
 static int SlotCharacter(int player)
 {
-    return player >= 0 && player < kNumCharacters ? player : kCharacterJack;
+    return player >= 0 && player < kNumPlaceCharacters ? player : kCharacterJack;
 }
 
-/// Sets who plays (from the multiplayer screen). profiles may be NULL to keep them. (characters
-/// is no longer used: see SlotCharacter.)
+/// The characters a place may play, its own first; returns how many. Player 2 of a 2-player game
+/// may be Henry instead. (More optional characters can join the list here.)
+int PlaceCharacterChoices(int player, int numPlayers, int *choices)
+{
+    int n = 0;
+
+    choices[n++] = SlotCharacter(player);
+    if (player == 1 && numPlayers == 2)
+        choices[n++] = kCharacterHenry;
+    return n;
+}
+
+/// The character a place plays: the one wanted if the place may play it, else the place's own.
+/// The same on every computer (the host's roster and saved games go through here too).
+int ResolvePlaceCharacter(int player, int numPlayers, int wanted)
+{
+    int choices[kNumCharacters], n = PlaceCharacterChoices(player, numPlayers, choices), i;
+
+    for (i = 0; i < n; i++)
+        if (choices[i] == wanted)
+            return wanted;
+    return choices[0];
+}
+
+int GetPreferredCharacter(void)
+{
+    return gPreferredCharacter;
+}
+
+/// Player 2's choice on this computer: used for player 2 of a game here, and asked for when this
+/// computer joins someone else's 2-player game.
+void SetPreferredCharacter(int character)
+{
+    if (character >= 0 && character < kNumCharacters)
+        gPreferredCharacter = character;
+}
+
+const char *GetCharacterSpriteFolder(int character)
+{
+    return character > 0 && character < kNumCharacters ? kCharacterFolders[character] : NULL;
+}
+
+/// Sets who plays (from the multiplayer screen). profiles may be NULL to keep them; characters
+/// (may be NULL) are what each place would like to be (see ResolvePlaceCharacter).
 void SetMultiplayerPlayers(int numPlayers, char profiles[][64], const int *characters, Boolean split)
 {
     int p, n = numPlayers < 1 ? 1 : numPlayers > kMaxPlayers ? kMaxPlayers : numPlayers;
 
-    (void)characters;
     gMulti.numPlayers = n;
     gMulti.split = split && n > 1;
     gMulti.active = 0;
@@ -83,7 +128,7 @@ void SetMultiplayerPlayers(int numPlayers, char profiles[][64], const int *chara
     for (p = 0; p < n; p++) {
         if (profiles != NULL)
             snprintf(gMulti.profiles[p], sizeof(gMulti.profiles[p]), "%s", profiles[p]);
-        gMulti.character[p] = SlotCharacter(p);
+        gMulti.character[p] = ResolvePlaceCharacter(p, n, characters != NULL ? characters[p] : SlotCharacter(p));
         if (p > 0)
             LoadLifetimeStats((short)p, gMulti.profiles[p]);
     }
@@ -113,12 +158,13 @@ int GetActivePlayer(void)
     return gMulti.active;
 }
 
-/// Each character's colour for names, trails and map heads: Jack amber, Henry emerald, Jack 2
-/// orange, Henry 2 cyan.
+/// Each character's colour for names, trails and map heads: Jack amber, Clover leaf green, Ember
+/// orange-red, Frost pale lilac, Henry emerald.
 const float *GetCharacterColor(int character)
 {
     static const float colors[kNumCharacters][3] = {
-        { 1.00f, 0.82f, 0.35f }, { 0.45f, 1.00f, 0.80f }, { 1.00f, 0.62f, 0.30f }, { 0.50f, 0.85f, 1.00f }
+        { 1.00f, 0.82f, 0.35f }, { 0.55f, 0.95f, 0.40f }, { 1.00f, 0.52f, 0.30f }, { 0.82f, 0.80f, 1.00f },
+        { 0.45f, 1.00f, 0.80f }
     };
     return colors[character >= 0 && character < kNumCharacters ? character : 0];
 }
@@ -178,26 +224,26 @@ void SetSinglePlayer(void)
 // ---------------------------------------------------------------------------
 // Sprites
 
-/// A character's sprite file: its own, then (for Henry 2) Henry's; NULL means use Jack's.
+/// A character's sprite file; NULL means use Jack's.
 static const char *CharacterSpritePath(int character, const char *file)
 {
     char rel[200];
-    const char *path;
-    int c;
+    const char *folder = GetCharacterSpriteFolder(character);
 
-    for (c = character; c >= 1; c = (c == kCharacterHenry2) ? kCharacterHenry : 0) {
-        snprintf(rel, sizeof(rel), "Sprites/player%d/%s", c + 1, file);
-        path = GetExtrasFilePath(rel);
-        if (path != NULL)
-            return path;
-    }
-    return NULL;
+    if (folder == NULL)
+        return NULL;
+    snprintf(rel, sizeof(rel), "Sprites/%s/%s", folder, file);
+    return GetExtrasFilePath(rel);
 }
 
 static void LoadCharacterSprites(int character)
 {
-    PlayerSprites *set = &gPlayerSprites[character];
+    PlayerSprites *set;
     const char *path;
+
+    if (character < 0 || character >= kNumCharacters)
+        character = kCharacterJack;
+    set = &gPlayerSprites[character];
 
     if (set->loaded)
         return;
@@ -346,7 +392,7 @@ void MultiplayerSetNetworkPlayers(void)
     gMulti.split = false;
     for (p = 0; p < gMulti.numPlayers; p++) {
         snprintf(gMulti.profiles[p], sizeof(gMulti.profiles[p]), "%s", NetPlayerName(p));
-        gMulti.character[p] = SlotCharacter(p);     // (not NetPlayerCharacter: older builds sent their own)
+        gMulti.character[p] = ResolvePlaceCharacter(p, gMulti.numPlayers, NetPlayerCharacter(p));
     }
 }
 

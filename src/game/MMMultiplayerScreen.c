@@ -181,6 +181,39 @@ static void FillMissingProfiles(void)
     }
 }
 
+static void SaveLobby(void);
+
+/// Each place's character: its own (Jack, Clover, Ember, Frost), or player 2's choice of Henry in a
+/// 2-player game.
+static void UpdateCharacters(void)
+{
+    int p;
+
+    for (p = 0; p < kMaxPlayers; p++)
+        gMP.characters[p] = ResolvePlaceCharacter(p, gMP.numPlayers, p == 1 ? GetPreferredCharacter() : p);
+}
+
+/// Whether a place has more than one character to choose from.
+static Boolean CanChooseCharacter(int player)
+{
+    int choices[kNumCharacters];
+
+    return PlaceCharacterChoices(player, gMP.numPlayers, choices) > 1;
+}
+
+/// The next character a place may play (player 2: Clover, Henry, Clover...).
+static void NextCharacter(int player)
+{
+    int choices[kNumCharacters], n = PlaceCharacterChoices(player, gMP.numPlayers, choices), i;
+
+    for (i = 0; i < n && choices[i] != gMP.characters[player]; i++)
+        ;
+    gMP.characters[player] = choices[(i + 1) % n];
+    if (player == 1)
+        SetPreferredCharacter(gMP.characters[player]);
+    SaveLobby();
+}
+
 static void LoadLobby(void)
 {
     FILE *file = fopen(GetAppSupportPath("Multiplayer.txt"), "r");
@@ -199,7 +232,8 @@ static void LoadLobby(void)
             gMP.numPlayers = SDL_clamp(atoi(value), 2, kMaxPlayers);
         else if (sscanf(key, "profile_%d", &p) == 1 && p >= 1 && p <= kMaxPlayers)
             snprintf(gMP.profiles[p - 1], sizeof(gMP.profiles[0]), "%s", value);
-        // (character_n is no longer read: a player's place decides their character)
+        else if (strcmp(key, "character_2") == 0)        // player 2's choice (Henry); the others follow their place
+            SetPreferredCharacter(SDL_clamp(atoi(value), 0, kNumCharacters - 1));
         else if (sscanf(key, "controls_%d", &p) == 1 && p >= 1 && p <= kMaxPlayers)
             gMP.inputs[p - 1] = SDL_clamp(atoi(value), 0, kNumSplitInputs - 1);
     }
@@ -335,10 +369,6 @@ void EnterMultiplayerScreen(void)
         // who plays: this profile first, then whoever played last time
     if (gMP.numPlayers < 2) {
         gMP.numPlayers = 2;
-        gMP.characters[0] = kCharacterJack;
-        gMP.characters[1] = kCharacterHenry;
-        gMP.characters[2] = kCharacterJack2;
-        gMP.characters[3] = kCharacterHenry2;
             // the first time: player 1 on the controller that runs the menus, then the other
             // controllers, then the keyboard
         if (IsControllerConnected()) {
@@ -361,8 +391,7 @@ void EnterMultiplayerScreen(void)
             gMP.inputs[i] = kSplitInputPad1 + i;
 #endif
     }
-    for (i = 0; i < kMaxPlayers; i++)           // player 1 Jack, players 2-4 the recoloured Jacks
-        gMP.characters[i] = i < kNumCharacters ? i : kCharacterJack;
+    UpdateCharacters();
         // player 1 is whoever is signed in
     SWCopyPascalStringToCString((ConstStringPtr)gCurrentPlayerName, name);
     for (i = 1; i < gMP.numPlayers; i++)
@@ -621,11 +650,13 @@ static void AddPlayer(void)
     if (p >= kMaxPlayers)
         return;
     gMP.numPlayers++;
+    UpdateCharacters();
     gMP.profiles[p][0] = 0;
     gMP.inputs[p] = NextFreeInput(p, gMP.inputs[p > 0 ? p - 1 : 0]);
     input = AskControls(p, true);
     if (input < 0) {
         gMP.numPlayers--;
+        UpdateCharacters();
         return;
     }
     SetPlayerControls(p, input);
@@ -758,8 +789,6 @@ static void StartNetworkGame(int rowKind, const char *address)
     SetMMEventCallback(NULL);
     NetBrowseStop();
     OnlineDisconnect();
-    SetPlayerCharacter(0, gMP.characters[0]);
-    SetPlayerCharacter(1, gMP.characters[0]);
     if (online)
         result = MultiplayerConnectOnline(netMode, host, rowKind == kRowHostPublic, gJoin.code, gJoin.hostID);
     else
@@ -998,7 +1027,10 @@ static void ActivateRow(Row *r)
         case kRowPlayer:
             if (gMP.field == 0)
                 ChooseProfile(r->arg);
-            else if (gMP.field == 2) {
+            else if (gMP.field == 1) {
+                if (CanChooseCharacter(r->arg))
+                    NextCharacter(r->arg);
+            } else if (gMP.field == 2) {
                 int input = AskControls(r->arg, false);
                 if (input >= 0)
                     SetPlayerControls(r->arg, input);
@@ -1017,6 +1049,7 @@ static void ActivateRow(Row *r)
         case kRowRemovePlayer:
             if (gMP.numPlayers > 2)
                 gMP.numPlayers--;
+            UpdateCharacters();
             break;
         case kRowChooseMansion:
             StartLocalGame(false);
@@ -1379,12 +1412,12 @@ static void HandleMenuInput(void)
             MoveRow(1);
         if (presses & kPadLeft) {
             if (r != NULL && r->kind == kRowPlayer && gMP.field > 0)
-                gMP.field = 0;          // (the character, in the middle, follows the player's place)
+                gMP.field = gMP.field == 2 && CanChooseCharacter(r->arg) ? 1 : 0;
             else
                 gMP.column = 0;
         }
         if ((presses & kPadRight) && r != NULL && r->kind == kRowPlayer && gMP.field < 2)
-            gMP.field = 2;
+            gMP.field = gMP.field == 0 && CanChooseCharacter(r->arg) ? 1 : 2;
         if ((presses & kPadAccept) && r != NULL) {
             MMPlaySound(0x0b, 8, 1);
             ActivateRow(r);
@@ -1800,7 +1833,7 @@ static void DrawPlayerRow(const Row *r, Boolean focused, float alpha)
         fields[2] = missing[p];
     }
     for (f = 0; f < numFields; f++) {
-        Boolean on = focused && gMP.field == f && f != 1;     // (the character can't be changed)
+        Boolean on = focused && gMP.field == f && (f != 1 || CanChooseCharacter(p));
         float x1 = f + 1 < numFields ? fx[f + 1] - 10 : kWindowRight - 36;
         if (on)
             Fill(fx[f] - 8, r->top + 10, x1, r->bottom - 8, 1, 0.85f, 0.4f, 0.16f * alpha);
@@ -1808,6 +1841,9 @@ static void DrawPlayerRow(const Row *r, Boolean focused, float alpha)
              on ? 1.0f : (f == 1 ? rgb[1] : 0.9f), on ? 0.6f : (f == 1 ? rgb[2] : 0.82f),
              alpha * (gMP.profiles[p][0] || f > 0 ? 1.0f : 0.6f));
     }
+    if (CanChooseCharacter(p) && !(focused && gMP.field == 2))
+        Text(gMP.font, 12, focused && gMP.field == 1 ? "Change character" : "or Henry", fx[1], r->top + 14, 0,
+             0.8f, 0.8f, 0.7f, alpha * (focused && gMP.field == 1 ? 0.8f : 0.5f));
     if (focused && gMP.field == 2)
 #ifdef MM_PS3
         Text(gMP.font, 12, "Cross: change", kWindowRight - 36, r->top + 12, 2, 0.8f, 0.8f, 0.7f, alpha * 0.7f);
