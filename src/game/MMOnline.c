@@ -12,6 +12,8 @@
  *
  * Files, next to the preferences:
  *   Player IDs.txt         each profile's ID ("ABCD-EFGH-JKLM<tab>Ann")
+ *   Machine ID.txt         this computer's ID, the same for every profile (random, made once;
+ *                          the lobby's owner sees it, other players never do)
  *   Online.txt             the lobby server's address
  *   Friends/<ID>.txt       a profile's friends and recent players
  */
@@ -299,6 +301,115 @@ const char *OnlineProfileID(const char *profile)
         }
     }
     return result;
+}
+
+// ---------------------------------------------------------------------------
+// This computer's ID: random, made once, never from hardware serial numbers. Every profile
+// sends the same one in its hello; the lobby uses it to know the computer again.
+
+static char gMachineID[16];
+
+static Boolean IsMachineID(const char *s)
+{
+    int i;
+
+    if (strlen(s) != 14)
+        return false;
+    for (i = 0; i < 14; i++) {
+        if (i == 4 || i == 9) {
+            if (s[i] != '-')
+                return false;
+        } else if (!((s[i] >= '0' && s[i] <= '9') || (s[i] >= 'A' && s[i] <= 'Z')))
+            return false;
+    }
+    return true;
+}
+
+static void MakeNewMachineID(char *out)
+{
+    static const char alphabet[] = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+    Uint8 bytes[64];
+    FILE *random = fopen("/dev/urandom", "rb");
+    Uint64 mix = SDL_GetPerformanceCounter() ^ ((Uint64)time(NULL) << 20) ^ (Uint64)(uintptr_t)out;
+    int i, j, got;
+
+    if (random == NULL || fread(bytes, 1, sizeof(bytes), random) != sizeof(bytes)) {
+        for (i = 0; i < (int)sizeof(bytes); i++) {
+            mix = mix * 6364136223846793005ULL + 1442695040888963407ULL;
+            mix ^= SDL_GetPerformanceCounter();
+            bytes[i] = (Uint8)(mix >> 33);
+        }
+    }
+    if (random != NULL)
+        fclose(random);
+    for (i = 0, j = 0, got = 0; got < 12; i++) {
+        Uint8 b;
+        if (i < (int)sizeof(bytes))
+            b = bytes[i];
+        else {
+            mix = mix * 6364136223846793005ULL + 1442695040888963407ULL;
+            b = (Uint8)(mix >> 33);
+        }
+        if (b >= 252)               // (252 = 7 * 36: no letter comes up more often than another)
+            continue;
+        out[j++] = alphabet[b % 36];
+        if (++got == 4 || got == 8)
+            out[j++] = '-';
+    }
+    out[j] = 0;
+}
+
+static void SaveMachineID(void)
+{
+    FILE *file = fopen(GetAppSupportPath("Machine ID.txt"), "w");
+
+    if (file == NULL)
+        return;
+    fputs("# Midnight Mansion HD: this computer's ID for the online lobby (random, made once)\n", file);
+    fprintf(file, "%s\n", gMachineID);
+    fclose(file);
+}
+
+/// This computer's ID ("7K2Q-X90B-MM4Z"), made the first time it's asked for.
+const char *OnlineMachineID(void)
+{
+    char line[128];
+    FILE *file;
+    size_t len;
+
+    if (gMachineID[0])
+        return gMachineID;
+    file = fopen(GetAppSupportPath("Machine ID.txt"), "r");
+    if (file != NULL) {
+        while (fgets(line, sizeof(line), file) != NULL) {
+            len = strlen(line);
+            while (len > 0 && (line[len - 1] == '\n' || line[len - 1] == '\r' || line[len - 1] == ' '))
+                line[--len] = 0;
+            if (IsMachineID(line)) {
+                snprintf(gMachineID, sizeof(gMachineID), "%s", line);
+                break;
+            }
+        }
+        fclose(file);
+    }
+    if (gMachineID[0] == 0) {
+        MakeNewMachineID(gMachineID);
+        SaveMachineID();
+    }
+    return gMachineID;
+}
+
+/// Gives this computer a new ID: the lobby then sees it as a computer it has never met.
+const char *OnlineNewMachineID(void)
+{
+    char old[16];
+
+    snprintf(old, sizeof(old), "%s", OnlineMachineID());
+    do
+        MakeNewMachineID(gMachineID);
+    while (strcmp(gMachineID, old) == 0);
+    SaveMachineID();
+    return gMachineID;
 }
 
 /// The signed-in player's name and ID.
@@ -754,8 +865,8 @@ static void SendHelloToLobby(void)
 
         // (with the player's card: their level and mansions beaten, for their friends to see)
     JQuote(name, sizeof(name), CurrentProfileName());
-    snprintf(line, sizeof(line), "{\"op\":\"hello\",\"proto\":%d,\"id\":\"%s\",\"name\":%s,"
-             "\"card\":{\"level\":%d,\"beaten\":%ld}}\n", kLobbyProto, OnlineMyID(), name,
+    snprintf(line, sizeof(line), "{\"op\":\"hello\",\"proto\":%d,\"id\":\"%s\",\"name\":%s,\"machine\":\"%s\","
+             "\"card\":{\"level\":%d,\"beaten\":%ld}}\n", kLobbyProto, OnlineMyID(), name, OnlineMachineID(),
              stats != NULL ? PlayerLevel(stats) : 1, stats != NULL ? stats->mansionsBeaten : 0L);
     LobbySend(line);
 }
@@ -1221,8 +1332,8 @@ static Boolean LobbyRequest(const char *line, const char *answer, char *out, siz
         return false;
     }
     JQuote(name, sizeof(name), CurrentProfileName());
-    snprintf(hello, sizeof(hello), "{\"op\":\"hello\",\"proto\":%d,\"id\":\"%s\",\"name\":%s}\n", kLobbyProto,
-             OnlineMyID(), name);
+    snprintf(hello, sizeof(hello), "{\"op\":\"hello\",\"proto\":%d,\"id\":\"%s\",\"name\":%s,\"machine\":\"%s\"}\n",
+             kLobbyProto, OnlineMyID(), name, OnlineMachineID());
     if (send(sock, hello, strlen(hello), 0) < 0 || send(sock, line, strlen(line), 0) < 0) {
         close(sock);
         snprintf(why, whySize, "Lost the connection to the lobby server.");

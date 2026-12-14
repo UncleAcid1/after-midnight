@@ -7,7 +7,31 @@ real name, credit Thom Yorke / UncleAcid1 and Vern Jensen, commits as `Claude <n
 **Branch:** `claude/sweet-bell-85o86u` (everything from `claude/sharp-pasteur-at2grn` plus the
 session below). All of it is pushed. The owner's priority is **Arcade Split Screen online**.
 
-## Latest session (2026-12-14, fourth part)
+## Latest session (2026-12-14, fifth part)
+
+Done, newest first (all pushed on `claude/sweet-bell-85o86u`):
+
+- **The computer's ID** (`OnlineMachineID` / `OnlineNewMachineID` in `MMOnline.c`): random
+  `XXXX-XXXX-XXXX` (0-9, A-Z), made once, kept in `Machine ID.txt` (PS3: the save folder, since
+  `SDL_GetPrefPath` is the Saves folder there). Both hellos send `"machine"` (protocol stays 1).
+  The server keeps it per connection (`MACHINE_PATTERN`, 1-64 of `A-Za-z0-9_.:-`) and shows it
+  only in `mmhd-admin` (a line under the Players and Turned away lists, a column in
+  `mmhd-admin list`). "This computer's ID" on the Players & Friends profile card shows it, with
+  **Get a New ID** after a warning. Tested with a local lobby: two profiles on one computer send
+  the same ID, another computer its own, a new ID reaches the lobby at once, bad/missing values
+  are treated as none, the dashboard line shows. The server doesn't yet *use* the ID to remember
+  players (accounts): that's the next step the owner asked for.
+- **Hardening**: names, IDs and file names from the network are checked (`CopyText`/`CopyID`
+  in `MMNet.c`, team-save file names, save folders), the continued-save block is bounds-checked;
+  fuzzed guest -> host for 90 s under ASan with no finding (`netfuzz.py` in an old scratchpad).
+- **Leaving mid-game** (network Arcade and Ghost Race): the others play on; notices go in the
+  chat bar ("Ann (the host) left the game", "Cat is out of reach: the host linked you"); a save
+  statue after the host left saves on this computer. Tested on LAN with 2 and 3 players.
+- **Custom Mansions** (File > Open Custom Mansion) uses the picture cards (beaten / not yet).
+
+Still not tested: RPCS3 (its hosts are blocked here), host -> guest fuzzing, the older list below.
+
+## Previous session (2026-12-14, fourth part)
 
 Done, newest first (all pushed on `claude/sweet-bell-85o86u`):
 
@@ -181,11 +205,14 @@ Newest first. Commits on `claude/sharp-pasteur-at2grn`:
 6. Untested handoff items below, then the old plan (leaving mid-game, hardening, custom mansion
    browser, speed).
 
+(Items 1-5 and most of 6 are done; what's left: accounts remembered by the computer's ID, speed,
+Windows, RPCS3 checks.)
+
 ## For the owner (Thom), when this is released
 
 - Both computers need the new build (net version 7).
-- **Update the lobby server** ("server update" shortcut) for invites, the leaderboard and
-  pictures.
+- **Update the lobby server** ("server update" shortcut) for invites, the leaderboard,
+  pictures and the computer IDs on the dashboard.
 - Pictures are visible to friends and fellow players. Remove an unfit one with
   `mmhd-admin unpicture <ID>`.
 

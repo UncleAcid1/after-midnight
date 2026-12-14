@@ -33,12 +33,13 @@
 
 enum { kPageFriends, kPagePicker, kPageCrop };
 enum { kTabFriends, kTabPlayed };
+#define kConfirmMachineID   1000
 
     // what a button does (the target's id: kind << 16 | index)
 enum {
     kIDClose = 1, kIDTabFriends, kIDTabPlayed, kIDChangePicture, kIDRemovePicture, kIDCopyCode, kIDPagePrev,
     kIDPageNext, kIDAddByCode, kIDConfirmYes, kIDConfirmNo, kIDBack, kIDLookAgain, kIDRotate, kIDSave,
-    kIDZoomIn, kIDZoomOut, kIDCropArea, kIDSlider, kIDUseOldCode,
+    kIDZoomIn, kIDZoomOut, kIDCropArea, kIDSlider, kIDUseOldCode, kIDMachineID,
     kIDCardButton = 0x100, kIDCardRemove = 0x200, kIDPhoto = 0x300, kIDDropZone = 0x400
 };
 #define KIND(id)    ((id) & 0xff00)
@@ -79,7 +80,8 @@ static struct {
     int         numPeople, numFriends;
     Boolean     canJoin, wantJoin;
     char        joinCode[32];
-    int         confirmIndex;           ///< asking whether to remove people[confirmIndex] (-1 no)
+    int         confirmIndex;           ///< asking whether to remove people[confirmIndex] (-1 no;
+                                        ///< kConfirmMachineID: whether to give the computer a new ID)
     Uint32      confirmAt;
 
     char        toast[160];
@@ -380,16 +382,18 @@ static void DrawProfileCard(float alpha)
         Button(kIDCopyCode, R(354, 650, 414, 690), "Copy", kStyleBlue, true, alpha, 14);
 #endif
     }
-    Button(kIDChangePicture, R(160, 720, 410, 776), PictureIsOwnPicture(myID) ? "Change Picture" : "Add a Picture",
+    Button(kIDChangePicture, R(160, 714, 410, 764), PictureIsOwnPicture(myID) ? "Change Picture" : "Add a Picture",
            kStyleGreen, true, alpha, 20);
     if (PictureIsOwnPicture(myID)) {
-        Link(kIDRemovePicture, 215, 809, "Remove picture", Hex(0xb03a2e), alpha);
-        Link(kIDUseOldCode, 355, 809, "Moved computers?", Hex(0x5a3a8e), alpha);
+        Link(kIDRemovePicture, 215, 794, "Remove picture", Hex(0xb03a2e), alpha);
+        Link(kIDUseOldCode, 355, 794, "Moved computers?", Hex(0x5a3a8e), alpha);
     } else {
-        Link(kIDUseOldCode, 285, 809, "Moved from another computer?", Hex(0x5a3a8e), alpha);
-        if (PicturesUploadError()[0])
-            TextAt(gUI.font, 12, PicturesUploadError(), 285, 834, 1, Alpha(Hex(0xb03a2e), alpha), 0, 280);
+        Link(kIDUseOldCode, 285, 794, "Moved from another computer?", Hex(0x5a3a8e), alpha);
     }
+    if (!PictureIsOwnPicture(myID) && PicturesUploadError()[0])
+        TextAt(gUI.font, 12, PicturesUploadError(), 285, 822, 1, Alpha(Hex(0xb03a2e), alpha), 0, 280);
+    else
+        Link(kIDMachineID, 285, 822, "This computer's ID", Hex(0x5a3a8e), alpha);
 }
 
 static void DrawTab(int id, Rect b, const char *label, Boolean active, float alpha)
@@ -558,14 +562,38 @@ static void DrawFriendsPage(float alpha)
                alpha);
 }
 
+static void DrawConfirmMachineID(float alpha, float t)
+{
+    Rect card = Offset(R(350, 300, 930, 660), 0, (1 - t) * 20);
+    float a = alpha * t, y = card.y0;
+
+    Shadow(card, 22, a * 0.7f);
+    Card(card, 18, 3, Alpha(Hex(0xc99a3e), a), Alpha(kParchTop, a), Alpha(kParchBottom, a));
+    TextAt(gUI.font, 26, "This computer's ID", 640, y + 50, 1, Alpha(kInk, a), 0, 520);
+    TextAt(gUI.font, 30, OnlineMachineID(), 640, y + 98, 1, Alpha(Hex(0x4a2f6e), a), 0, 520);
+    Paragraph(15, "The online lobby knows this computer by this ID, the same for every profile on it. "
+                  "Only the lobby's owner sees it; other players never do.",
+              640, y + 136, 500, 20, Alpha(kInkSoft, a));
+    Paragraph(16, "Warning: with a new ID the lobby no longer knows this computer, and the account it "
+                  "remembers for it is erased. Your friend codes and saves on this computer stay.",
+              640, y + 204, 500, 21, Alpha(Hex(0xb03a2e), a));
+    Button(kIDConfirmYes, R(380, y + 290, 630, y + 340), "Get a New ID", kStyleRed, true, a, 19);
+    Button(kIDConfirmNo, R(650, y + 290, 900, y + 340), "Keep This ID", kStyleGray, true, a, 19);
+}
+
 static void DrawConfirm(float alpha)
 {
-    const Person *q = &gFS.people[gFS.confirmIndex];
+    const Person *q;
     Rect card = R(400, 360, 880, 590);
     char text[160];
     float t = EaseOut(Since(gFS.confirmAt) / 0.2f);
 
     Fill(R(0, 0, 1280, 960), Alpha(Hex(0x000000), alpha * 0.45f * t));
+    if (gFS.confirmIndex == kConfirmMachineID) {
+        DrawConfirmMachineID(alpha, t);
+        return;
+    }
+    q = &gFS.people[gFS.confirmIndex];
     card = Offset(card, 0, (1 - t) * 20);
     Shadow(card, 22, alpha * t * 0.7f);
     Card(card, 18, 3, Alpha(Hex(0xc99a3e), alpha * t), Alpha(kParchTop, alpha * t), Alpha(kParchBottom, alpha * t));
@@ -841,7 +869,7 @@ static void FriendsPostDraw(SpriteWorldPtr w)
         case kPageCrop:     DrawCropPage(alpha); break;
         default:
             DrawFriendsPage(alpha);
-            if (gFS.confirmIndex >= 0 && gFS.confirmIndex < gFS.numPeople) {
+            if (gFS.confirmIndex == kConfirmMachineID || (gFS.confirmIndex >= 0 && gFS.confirmIndex < gFS.numPeople)) {
                 gUI.numTargets = 0;     // (only the question's buttons)
                 DrawConfirm(alpha);
             }
@@ -1170,7 +1198,12 @@ static void Activate(int id)
         return;
     MMPlaySound(0x0b, 8, 1);
     if (gFS.confirmIndex >= 0) {
-        if (id == kIDConfirmYes) {
+        if (id == kIDConfirmYes && gFS.confirmIndex == kConfirmMachineID) {
+            snprintf(text, sizeof(text), "This computer's new ID is %s", OnlineNewMachineID());
+            OnlineDisconnect();             // (the lobby hears the new ID)
+            OnlineBrowse(true);
+            Toast(text);
+        } else if (id == kIDConfirmYes) {
             snprintf(text, sizeof(text), "%s is no longer a friend", gFS.people[gFS.confirmIndex].name);
             OnlineRemoveFriend(gFS.people[gFS.confirmIndex].id);
             Toast(text);
@@ -1259,6 +1292,11 @@ static void Activate(int id)
             }
             break;
         }
+        case kIDMachineID:
+            gFS.confirmIndex = kConfirmMachineID;
+            gFS.confirmAt = SDL_GetTicks();
+            gUI.focus = kIDConfirmNo;
+            break;
         case kIDCopyCode:
             SDL_SetClipboardText(myID);
             Toast("Your code is copied: paste it to a friend");

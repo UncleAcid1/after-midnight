@@ -17,6 +17,10 @@ leaderboard.
   on their main menu. A host with a team save invites its players at once.
 - **Moving computers**: "Moved from another computer?" takes your old friend code, with your
   friends and team saves.
+- **This computer's ID**: a random ID made once per computer (not from hardware serial numbers),
+  sent to the lobby with every profile's hello so the lobby can know the computer again. Only
+  the server's owner sees it (`mmhd-admin`). "This computer's ID" on the profile card shows it
+  and can make a new one, after warning that the lobby's account for the computer is erased.
 - **Characters**: players 2-4 are Clover, Ember and Frost (recoloured Jacks), on every screen
   and computer. In 2-player games player 2 can play Henry instead.
 

@@ -6,7 +6,7 @@ and carries their game between them.
 Both computers connect *out* to this server (so it works behind home routers with no port
 forwarding). A connection starts in lobby mode, one JSON object per line:
 
-    -> {"op": "hello", "proto": 1, "id": "ABCD-EFGH-JKLM", "name": "Ann"}
+    -> {"op": "hello", "proto": 1, "id": "ABCD-EFGH-JKLM", "name": "Ann", "machine": "7K2Q-X90B-MM4Z"}
     <- {"op": "welcome", "motd": "..."}
     <- {"op": "error", "msg": "..."}                 (banned, or through a VPN: then it hangs up)
 
@@ -125,6 +125,9 @@ CODE_WORDS = [
     "BELFRY", "TORCH", "GABLE", "ATTIC", "CELLAR", "VAULT", "ORGAN", "COBWEB", "GOBLET", "TURRET",
 ]
 ID_PATTERN = re.compile(r"^[0-9A-Z]{4}-[0-9A-Z]{4}-[0-9A-Z]{4}$")
+# A hello's "machine": the computer's own random ID, the same for every profile on it. Only the
+# server's owner sees it (mmhd-admin); it's never sent to other players.
+MACHINE_PATTERN = re.compile(r"^[A-Za-z0-9_.:-]{1,64}$")
 
 log = logging.getLogger("mmhd-lobby")
 
@@ -446,6 +449,7 @@ class Client:
         self.id = None
         self.name = "Player"
         self.country = ""
+        self.machine = ""           # the computer's ID from the hello ("" none)
         self.since = time.time()
         self.hosting = None         # the Game it's hosting, until it starts
         self.game = None            # the Game it plays in, once paired
@@ -642,7 +646,8 @@ class Lobby:
 
     def note_turned_away(self, client, why):
         self.turned_away.append({"when": int(time.time()), "ip": client.ip, "id": client.id or "",
-                                 "name": client.name, "country": client.country, "why": why})
+                                 "name": client.name, "country": client.country, "machine": client.machine,
+                                 "why": why})
         log.info("turned away %s (%s, %s): %s", client.name, client.id or "no ID", client.ip, why)
 
     def connection_allowed(self, ip):
@@ -802,6 +807,8 @@ class Lobby:
                 ident = str(msg.get("id", "")).upper()
                 client.id = ident if ID_PATTERN.match(ident) else None
                 client.name = clean_name(msg.get("name", "Player"))
+                machine = msg.get("machine", "")
+                client.machine = machine if isinstance(machine, str) and MACHINE_PATTERN.match(machine) else ""
                 refusal = await self.check_player(client)
                 if refusal is not None:
                     client.send({"op": "error", "msg": refusal})
@@ -1042,8 +1049,9 @@ class Lobby:
             row = rows.get(c.id)
             if row is None:
                 row = rows[c.id] = {"id": c.id, "name": c.name, "ip": c.ip, "country": c.country,
-                                    "since": c.since, "doing": "in the lobby", "rank": 0}
+                                    "machine": c.machine, "since": c.since, "doing": "in the lobby", "rank": 0}
             row["since"] = min(row["since"], c.since)
+            row["machine"] = row["machine"] or c.machine
             row["country"] = row["country"] or c.country
             if c.hosting is not None and row["rank"] < 2:
                 row["doing"], row["rank"] = "hosting %s, %d of %d in" % (

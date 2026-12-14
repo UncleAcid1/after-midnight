@@ -83,7 +83,9 @@ second:
 Left/Right (or 1-4) switch lists, Up/Down choose. A ban blocks both the player's address and
 their player ID, so a new address or a new profile alone doesn't get them back in. For
 scripts: `mmhd-admin list`, `mmhd-admin ban <address or ID>`, `mmhd-admin unban ...`,
-`mmhd-admin vpn on|off`, `mmhd-admin unrecord <ID>` (online records). Bans and settings are kept in `/var/lib/mmhd-lobby/server.json`
+`mmhd-admin vpn on|off`, `mmhd-admin unrecord <ID>` (online records). Under the Players list
+(and Turned away) is the chosen player's computer ID, with how many profiles are connected from
+that computer; `mmhd-admin list` shows it as a column. Bans and settings are kept in `/var/lib/mmhd-lobby/server.json`
 across restarts.
 
 ### VPN blocking
@@ -143,7 +145,7 @@ A connection starts in lobby mode: one JSON object per line.
 
 | From the game | From the server |
 |---|---|
-| `hello` (protocol version, the player's ID and name) | `welcome` (message of the day) |
+| `hello` (protocol version, the player's ID and name, the computer's ID) | `welcome` (message of the day) |
 | `list` (the player's friends' IDs), every 3 s while the list is shown | `games` (public games and friends' private ones, and each friend's status) |
 | `host` (game type, public or private, character) | `hosted` (the game's code, `RAVEN-4821`) |
 | `join` (a code, or a friend's ID) | to the host: `incoming` (a ticket and who it is) |
@@ -199,6 +201,19 @@ new computer, the "Moved from another computer?" link on the Players & Friends p
 (Options > Players & Friends, or Multiplayer > Online > Friends) takes the old code. The profile's friends file and team saves are renamed to it; copy the old computer's
 `Multiplayer Saves` folder (next to the preferences) across too, and the team's saves carry on
 there.
+
+**The computer's ID.** Each computer also makes a random ID of its own, once
+(`XXXX-XXXX-XXXX` from 0-9 and A-Z, in `Machine ID.txt` next to the preferences; on the PS3 in
+the game's save folder). It isn't based on any hardware serial number. Every profile on that
+computer sends the same one in its hello as `"machine"`: `{"op":"hello","proto":1,"id":"...",
+"name":"...","machine":"..."}`. The protocol number stays 1 (an older server ignores the extra
+field, an older game just doesn't send it). The server keeps it for as long as the connection
+lasts and accepts 1-64 characters from letters, digits and `_ . : -` (anything else counts as
+none). Only the server's owner sees it, in `mmhd-admin`; it's never sent to other players. It's
+what will let the lobby remember players. "This computer's ID" on the Players & Friends profile
+card shows it, with **Get a New ID**: it warns first that the lobby then no longer knows the
+computer and the account it remembers for it is erased (friend codes and saves on the computer
+stay). Another copy of the game already running keeps sending the old ID until it restarts.
 
 **Invitations.** A host online invites friends who are online from the waiting screen (each
 one's number). When the host has a team save of that game type, its players are invited at

@@ -4,7 +4,8 @@ mmhd-admin: a simple screen for looking after the Midnight Mansion HD lobby serv
 
 On the server, type   mmhd-admin   (it asks for sudo by itself if it needs to).
 
-    Players       who's connected now: name, player ID, address, country, what they're doing
+    Players       who's connected now: name, player ID, address, country, what they're doing,
+                  and (under the list, for the chosen player) their computer's ID
     Turned away   who was refused lately (banned, or through a VPN)
     Banned        everyone banned
     Let in        players allowed although they look like a VPN
@@ -14,7 +15,7 @@ asking "are you sure?" first.
 
 Also from the command line (for scripts):
 
-    mmhd-admin list                  who's connected
+    mmhd-admin list                  who's connected (with each computer's ID)
     mmhd-admin ban <address or ID>
     mmhd-admin unban <address or ID>
     mmhd-admin vpn on|off
@@ -318,6 +319,19 @@ class Screen:
             else:
                 self.put(top + i, 3, line)
 
+            # the chosen player's computer (its ID only ever shows here, to the server's owner)
+        if rows and self.tab in (0, 1):
+            r = rows[sel]
+            machine = r.get("machine") or ""
+            if machine:
+                same = len([x for x in rows if x.get("machine") == machine]) if self.tab == 0 else 0
+                detail = "Computer ID: %s" % machine
+                if same > 1:
+                    detail += "   (%d profiles connected from this computer)" % same
+            else:
+                detail = "Computer ID: none sent (an older version of the game)"
+            self.put(h - 3, 1, detail[:w - 2], self.color(4))
+
             # what can be done
         keys = {0: "D disconnect  B ban", 1: "L let in anyway  B ban", 2: "U unban",
                 3: "R check again"}[self.tab]
@@ -352,7 +366,8 @@ def command_line(args):
         if not s["players"]:
             print("Nobody is connected.")
         for r in s["players"]:
-            print("%-18s %-15s %-16s %-3s %s" % (r["name"], r["id"], r["ip"], r["country"], r["doing"]))
+            print("%-18s %-15s %-16s %-3s %-16s %s" % (r["name"], r["id"], r["ip"], r["country"],
+                                                      r.get("machine") or "-", r["doing"]))
     elif args[0] in ("ban", "unban") and len(args) == 2:
         request = {"op": args[0]}
         request.update(target(args[1]))
