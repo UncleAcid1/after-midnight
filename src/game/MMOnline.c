@@ -1139,6 +1139,170 @@ int OnlineTakePairedSocket(Uint8 *leftover, int *leftoverLen, int max)
     return sock;
 }
 
+// ---------------------------------------------------------------------------
+// The online leaderboard: a short connection of its own for each request
+
+/// Connects to the lobby, says hello, sends line, and waits (up to timeoutMs) for a reply whose
+/// op is answer (or record_refused / error). The reply line goes in out. Returns false if no
+/// reply came (why says so).
+static Boolean LobbyRequest(const char *line, const char *answer, char *out, size_t size, Uint32 timeoutMs,
+                            char *why, size_t whySize)
+{
+    struct addrinfo hints, *result = NULL;
+    char host[200], *colon, port[16] = "47480", hello[400], name[160], in[16384];
+    int sock, flags, inLen = 0, got;
+    Uint32 start = SDL_GetTicks();
+    fd_set fds;
+    struct timeval tv;
+    Boolean ok = false;
+
+    snprintf(why, whySize, "The lobby server didn't answer.");
+    snprintf(host, sizeof(host), "%s", OnlineLobbyAddress());
+    colon = strrchr(host, ':');
+    if (colon != NULL) {
+        *colon = 0;
+        snprintf(port, sizeof(port), "%s", colon + 1);
+    }
+    memset(&hints, 0, sizeof(hints));
+    hints.ai_family = AF_UNSPEC;
+    hints.ai_socktype = SOCK_STREAM;
+    if (getaddrinfo(host, port, &hints, &result) != 0 || result == NULL) {
+        snprintf(why, whySize, "Can't find the lobby server (no internet?).");
+        return false;
+    }
+    sock = (int)socket(result->ai_family, result->ai_socktype, result->ai_protocol);
+    if (sock < 0) {
+        freeaddrinfo(result);
+        snprintf(why, whySize, "Can't use the network.");
+        return false;
+    }
+    flags = fcntl(sock, F_GETFL, 0);
+    fcntl(sock, F_SETFL, flags | O_NONBLOCK);
+    if (connect(sock, result->ai_addr, result->ai_addrlen) != 0 && errno != EINPROGRESS) {
+        freeaddrinfo(result);
+        close(sock);
+        snprintf(why, whySize, "Can't reach the lobby server.");
+        return false;
+    }
+    freeaddrinfo(result);
+    FD_ZERO(&fds);
+    FD_SET(sock, &fds);
+    tv.tv_sec = (long)(timeoutMs / 1000);
+    tv.tv_usec = (long)(timeoutMs % 1000) * 1000;
+    if (select(sock + 1, NULL, &fds, NULL, &tv) != 1) {
+        close(sock);
+        snprintf(why, whySize, "Can't reach the lobby server.");
+        return false;
+    }
+    JQuote(name, sizeof(name), CurrentProfileName());
+    snprintf(hello, sizeof(hello), "{\"op\":\"hello\",\"proto\":%d,\"id\":\"%s\",\"name\":%s}\n", kLobbyProto,
+             OnlineMyID(), name);
+    if (send(sock, hello, strlen(hello), 0) < 0 || send(sock, line, strlen(line), 0) < 0) {
+        close(sock);
+        snprintf(why, whySize, "Lost the connection to the lobby server.");
+        return false;
+    }
+    while (!ok && SDL_GetTicks() - start < timeoutMs) {
+        char *newline;
+        FD_ZERO(&fds);
+        FD_SET(sock, &fds);
+        tv.tv_sec = 0;
+        tv.tv_usec = 100000;
+        SDL_PumpEvents();
+        if (select(sock + 1, &fds, NULL, NULL, &tv) != 1)
+            continue;
+        got = (int)recv(sock, in + inLen, sizeof(in) - 1 - (size_t)inLen, 0);
+        if (got <= 0)
+            break;
+        inLen += got;
+        in[inLen] = 0;
+        while (!ok && (newline = strchr(in, '\n')) != NULL) {
+            static JDoc doc;
+            int root;
+            const char *op;
+            *newline = 0;
+            root = JParse(&doc, in);
+            op = root >= 0 ? JStr(&doc, root, "op") : "";
+            if (strcmp(op, answer) == 0) {
+                snprintf(out, size, "%s", in);
+                ok = true;
+            } else if (strcmp(op, "error") == 0 || strcmp(op, "record_refused") == 0) {
+                snprintf(why, whySize, "%s", JStr(&doc, root, "msg"));
+                close(sock);
+                return false;
+            }
+            memmove(in, newline + 1, strlen(newline + 1) + 1);
+            inLen = (int)strlen(in);
+        }
+        if (inLen >= (int)sizeof(in) - 1)
+            break;
+    }
+    close(sock);
+    return ok;
+}
+
+/// Sends a finished game's record. Returns its place on its board (0: not on it), or -1 with why.
+int OnlineSendRecord(const OnlineRecord *r, char *why, size_t whySize)
+{
+    char line[1200], mansion[160], players[600], quoted[160], reply[400];
+    static JDoc doc;
+    size_t n = 0;
+    int i, root;
+
+    JQuote(mansion, sizeof(mansion), r->mansion);
+    for (i = 0; i < r->numPlayers && i < kMaxPlayers; i++) {
+        JQuote(quoted, sizeof(quoted), r->players[i]);
+        n += (size_t)snprintf(players + n, sizeof(players) - n, "%s%s", i ? "," : "", quoted);
+    }
+    players[n] = 0;
+    snprintf(line, sizeof(line), "{\"op\":\"record\",\"mansion\":%s,\"mkey\":\"%s\",\"difficulty\":%d,"
+             "\"mode\":\"%s\",\"score\":%ld,\"seconds\":%ld,\"secrets\":%d,\"players\":[%s],\"build\":\"%s\"}\n",
+             mansion, r->mkey, r->difficulty, r->mode, r->score, r->seconds, r->secrets, players, r->build);
+    if (!LobbyRequest(line, "recorded", reply, sizeof(reply), 6000, why, whySize))
+        return -1;
+    root = JParse(&doc, reply);
+    return root >= 0 ? (int)JNum(&doc, root, "place") : 0;
+}
+
+/// A mansion's online records for one difficulty: a board for each way of playing. Returns how
+/// many boards (0: none yet), or -1 with why.
+int OnlineGetRecords(const char *mansion, const char *mkey, int difficulty, OnlineBoard *boards, int max,
+                     char *why, size_t whySize)
+{
+    char line[400], quoted[160];
+    static char reply[16384];
+    static JDoc doc;
+    int root, arr, b, rec, pl, count = 0;
+
+    JQuote(quoted, sizeof(quoted), mansion);
+    snprintf(line, sizeof(line), "{\"op\":\"top\",\"mansion\":%s,\"mkey\":\"%s\",\"difficulty\":%d}\n", quoted,
+             mkey != NULL ? mkey : "", difficulty);
+    if (!LobbyRequest(line, "top", reply, sizeof(reply), 6000, why, whySize))
+        return -1;
+    root = JParse(&doc, reply);
+    arr = JGet(&doc, root, "boards");
+    for (b = arr >= 0 ? doc.v[arr].child : -1; b >= 0 && count < max; b = doc.v[b].next) {
+        OnlineBoard *board = &boards[count++];
+        int recs = JGet(&doc, b, "records");
+        snprintf(board->mode, sizeof(board->mode), "%s", JStr(&doc, b, "mode"));
+        board->count = 0;
+        for (rec = recs >= 0 ? doc.v[recs].child : -1; rec >= 0 && board->count < kOnlineBoardSize;
+             rec = doc.v[rec].next) {
+            OnlineRecordLine *l = &board->lines[board->count++];
+            int names = JGet(&doc, rec, "players");
+            l->score = (long)JNum(&doc, rec, "score");
+            l->seconds = (long)JNum(&doc, rec, "seconds");
+            l->secrets = (int)JNum(&doc, rec, "secrets");
+            l->numPlayers = 0;
+            for (pl = names >= 0 ? doc.v[names].child : -1; pl >= 0 && l->numPlayers < kMaxPlayers;
+                 pl = doc.v[pl].next)
+                if (doc.v[pl].type == kJStr && doc.v[pl].str != NULL)
+                    snprintf(l->players[l->numPlayers++], sizeof(l->players[0]), "%s", doc.v[pl].str);
+        }
+    }
+    return count;
+}
+
 #else
 
 void OnlineConnect(void) { snprintf(gLobby.error, sizeof(gLobby.error), "Not available on this system yet."); gLobby.state = kLobbyFailed; }
@@ -1152,6 +1316,19 @@ int OnlineTakePairedSocket(Uint8 *leftover, int *leftoverLen, int max) { (void)l
 Boolean OnlineNextIncoming(char *ticket, size_t size) { (void)ticket; (void)size; return false; }
 int OnlineAttach(const char *ticket, Uint8 *leftover, int *leftoverLen, int max) { (void)ticket; (void)leftover; (void)max; *leftoverLen = 0; return -1; }
 void OnlineStartHostedGame(void) {}
+int OnlineSendRecord(const OnlineRecord *r, char *why, size_t whySize)
+{
+    (void)r;
+    snprintf(why, whySize, "Not available on this system yet.");
+    return -1;
+}
+int OnlineGetRecords(const char *mansion, const char *mkey, int difficulty, OnlineBoard *boards, int max,
+                     char *why, size_t whySize)
+{
+    (void)mansion; (void)mkey; (void)difficulty; (void)boards; (void)max;
+    snprintf(why, whySize, "Not available on this system yet.");
+    return -1;
+}
 
 #endif
 

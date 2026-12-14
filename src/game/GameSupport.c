@@ -101,6 +101,7 @@ void DoCheatCode(short code)
     char message[64];
     SpritePtr spriteP;
 
+    LeaderboardNoteCheat();         // (any cheat: this game's record stays off the online leaderboard)
     switch (code) {
         case 0: case 1: case 2: case 3: case 4:
             if (AddItemToStats(code)) {

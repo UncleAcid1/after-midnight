@@ -1345,6 +1345,7 @@ void SetUpNewGame(void)
     SetStartingNumLives();
     gScore = 0;
     gOldScore = 0;
+    LeaderboardNewGame();
     gGameOver = false;
     gEndGame = false;
     gDemoMode = false;

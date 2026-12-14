@@ -2103,6 +2103,18 @@ void DoBeatTheMansionScreen(Boolean afterSlideshow)
         captureRect.top = 240 - style.size;
         MyDrawCTextJustified("USED CHEATS", &style, &rect, &red);
     }
+    {       // the online leaderboard (added by this version): sent, or why not
+        char online[200];
+        LeaderboardMansionBeaten(online, sizeof(online));
+        if (online[0] != 0) {
+            MMTextStyleRec small;
+            SWRect lineRect;
+            SetTextStyle(&small, "\022Comic Sans MS Bold", 0, 13, 0);
+            SWSetRect(&lineRect, 10, 470, 630, 478);
+            MyDrawCTextJustified(online, &small, &lineRect, &rgbWhiteColor);
+            captureRect.left = 0;           // (the line is wider than the rest)
+        }
+    }
 
     // Bake the text into one sprite.
     MMRenderSceneForWorkAreaSprite(gSpriteWorldP);

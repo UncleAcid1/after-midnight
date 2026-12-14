@@ -86,6 +86,12 @@ HOST_WAIT_SECONDS = 3 * 60 * 60     # a hosted game that never starts expires
 ATTACH_SECONDS = 20                 # how long a joiner waits for the host to let them in
 MAX_PLAYERS = 4
 RECENT_TURNED_AWAY = 100            # kept for mmhd-admin
+LEADERBOARD_KEEP = 50               # records kept per board (one mansion, difficulty and way of playing)
+LEADERBOARD_SHOWN = 10              # sent per board
+RECORDS_PER_ID_10MIN = 6            # a player can't send more than this...
+RECORDS_PER_IP_HOUR = 30            # ...nor one address
+RECORD_MODES = ("solo", "coop", "arcade", "race")
+MKEY_PATTERN = re.compile(r"^[0-9a-f]{16}$")
 
 VPN_LISTS = [
     "https://raw.githubusercontent.com/X4BNet/lists_vpn/main/output/vpn/ipv4.txt",
@@ -123,6 +129,124 @@ def is_local_address(ip):
     if getattr(addr, "ipv4_mapped", None) is not None:
         addr = addr.ipv4_mapped
     return addr.is_private or addr.is_loopback or addr.is_link_local
+
+
+class Leaderboard:
+    """Online records (leaderboard.json in the state folder). A board is one mansion (by a hash
+    of its data, so a changed copy of a mansion has a board of its own), one difficulty and one
+    way of playing; it keeps the best LEADERBOARD_KEEP: highest score first, then fastest time.
+    The game only sends a record when nothing was changed or switched on (no cheats, no testing
+    aids, the mansion's data as shipped); here every value is checked and players are limited
+    in how many they send."""
+
+    def __init__(self, folder):
+        self.path = os.path.join(folder, "leaderboard.json")
+        self.boards = {}            # "mkey|difficulty|mode" -> {"mansion": name, "records": [...]}
+        self.sent_by_id = collections.defaultdict(collections.deque)
+        self.sent_by_ip = collections.defaultdict(collections.deque)
+        try:
+            with open(self.path, encoding="utf-8") as f:
+                data = json.load(f)
+            if isinstance(data, dict) and isinstance(data.get("boards"), dict):
+                self.boards = data["boards"]
+        except (OSError, ValueError):
+            pass
+
+    def save(self):
+        try:
+            with open(self.path + ".tmp", "w", encoding="utf-8") as f:
+                json.dump({"boards": self.boards}, f, separators=(",", ":"))
+            os.replace(self.path + ".tmp", self.path)
+        except OSError as e:
+            log.warning("couldn't save %s: %s", self.path, e)
+
+    @staticmethod
+    def _int(msg, key, low, high):
+        value = msg.get(key)
+        if isinstance(value, bool) or not isinstance(value, int) or not low <= value <= high:
+            raise ValueError(key)
+        return value
+
+    @staticmethod
+    def _limited(times, most, seconds, now):
+        while times and now - times[0] > seconds:
+            times.popleft()
+        return len(times) >= most
+
+    def add(self, client, msg):
+        """A finished game's record. Returns (place, or 0 if it didn't make the board; error)."""
+        now = time.time()
+        try:
+            mansion = clean_name(msg.get("mansion", ""))[:60]
+            mkey = str(msg.get("mkey", "")).lower()
+            mode = str(msg.get("mode", ""))
+            difficulty = self._int(msg, "difficulty", 0, 2)
+            score = self._int(msg, "score", 0, 9999999)
+            seconds = self._int(msg, "seconds", 5, 100 * 60 * 60)
+            secrets = self._int(msg, "secrets", 0, 100)
+            players = msg.get("players")
+            if not MKEY_PATTERN.match(mkey) or mode not in RECORD_MODES or not mansion:
+                raise ValueError("mansion")
+            if not isinstance(players, list) or not 1 <= len(players) <= MAX_PLAYERS:
+                raise ValueError("players")
+            players = [clean_name(p) for p in players]
+            if (mode == "solo") != (len(players) == 1):
+                raise ValueError("players")
+        except ValueError as e:
+            return 0, "That record doesn't look right (%s)." % e
+        if self._limited(self.sent_by_id[client.id], RECORDS_PER_ID_10MIN, 600, now) or \
+                self._limited(self.sent_by_ip[client.ip], RECORDS_PER_IP_HOUR, 3600, now):
+            return 0, "Too many records sent; try again later."
+        self.sent_by_id[client.id].append(now)
+        self.sent_by_ip[client.ip].append(now)
+        key = "%s|%d|%s" % (mkey, difficulty, mode)
+        board = self.boards.setdefault(key, {"mansion": mansion, "records": []})
+        record = {"players": players, "score": score, "seconds": seconds, "secrets": secrets,
+                  "id": client.id, "when": int(now)}
+        records = board["records"]
+        records.append(record)
+        records.sort(key=lambda r: (-r["score"], r["seconds"], r["when"]))
+        del records[LEADERBOARD_KEEP:]
+        place = records.index(record) + 1 if record in records else 0
+        self.save()
+        log.info("record: %s (%s) %s %s d%d score %d time %ds secrets %d%% -> place %d", " & ".join(players),
+                 client.id, mansion, mode, difficulty, score, seconds, secrets, place)
+        return place, None
+
+    def top(self, mkey, mansion=None, difficulty=None):
+        """One mansion's boards (one difficulty, or all): their best records, players' IDs left
+        out. Asked by the key of the mansion's data; without one, or with one nobody has sent
+        records for, by name: the key most records were sent with (the mansion as shipped)."""
+        mkey = str(mkey or "").lower()
+        if not any(k.startswith(mkey + "|") for k in self.boards) and mansion:
+            name = clean_name(mansion)[:60].lower()
+            counts = collections.Counter()
+            for key, board in self.boards.items():
+                if board.get("mansion", "").lower() == name:
+                    counts[key.split("|")[0]] += len(board["records"])
+            mkey = counts.most_common(1)[0][0] if counts else ""
+        if not MKEY_PATTERN.match(mkey):
+            return "", []
+        boards = []
+        for key, board in sorted(self.boards.items()):
+            k, d, mode = key.split("|")
+            if k != mkey or (difficulty is not None and int(d) != difficulty):
+                continue
+            boards.append({"difficulty": int(d), "mode": mode, "mansion": board["mansion"],
+                           "records": [{x: r[x] for x in ("players", "score", "seconds", "secrets", "when")}
+                                       for r in board["records"][:LEADERBOARD_SHOWN]]})
+        return mkey, boards
+
+    def remove_id(self, ident):
+        """mmhd-admin: take a player's records off every board."""
+        removed = 0
+        for board in self.boards.values():
+            before = len(board["records"])
+            board["records"] = [r for r in board["records"] if r.get("id") != ident]
+            removed += before - len(board["records"])
+        if removed:
+            self.save()
+        return removed
 
 
 class Store:
@@ -376,6 +500,7 @@ class Lobby:
         self.turned_away = collections.deque(maxlen=RECENT_TURNED_AWAY)
         self.motd = motd
         self.store = Store(state)
+        self.leaderboard = Leaderboard(state)
         self.vpn = VpnCheck(state)
 
     def new_code(self):
@@ -561,6 +686,18 @@ class Lobby:
                 client.send({"op": "welcome", "motd": self.motd})
             elif op == "ping":
                 client.send({"op": "pong"})
+            elif op == "record":
+                if client.id is None:
+                    client.send({"op": "error", "msg": "Say hello first."})
+                    continue
+                place, why = self.leaderboard.add(client, msg)
+                client.send({"op": "recorded", "place": place} if why is None else
+                            {"op": "record_refused", "msg": why})
+            elif op == "top":
+                difficulty = msg.get("difficulty")
+                difficulty = difficulty if isinstance(difficulty, int) and 0 <= difficulty <= 2 else None
+                mkey, boards = self.leaderboard.top(msg.get("mkey", ""), msg.get("mansion"), difficulty)
+                client.send({"op": "top", "mkey": mkey, "boards": boards})
             elif op == "list":
                 friends = [str(f).upper() for f in msg.get("friends", [])][:200]
                 self.send_list(client, set(friends))
@@ -786,6 +923,9 @@ class Lobby:
 
     def admin(self, req):
         op = req.get("op")
+        if op == "unrecord":
+            ident = str(req.get("id", "")).upper()
+            return {"ok": True, "removed": self.leaderboard.remove_id(ident)}
         if op == "status":
             return {"ok": True, "players": self.players(), "bans": self.store.bans, "allowed": self.store.allowed,
                     "turned_away": list(self.turned_away)[::-1], "settings": self.store.settings,

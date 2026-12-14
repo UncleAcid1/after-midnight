@@ -464,6 +464,41 @@ int  LiveWaitTypedDigit(void);                                   ///< a waiting 
 void OnlineInvitePlayer(const char *id, const char *saveName);  ///< hosting: ask them in
 int  OnlineGetInvites(OnlineInvite *out, int max);              ///< who has asked this player in
 Boolean OnlineFriendStatusFor(const char *id, OnlineFriendStatus *out);
+
+/// The online leaderboard (MMOnline.c sends and fetches, MMLeaderboard.c decides and shows).
+#define kOnlineBoardSize 10
+typedef struct OnlineRecord {
+    char    mansion[64];
+    char    mkey[17];           ///< a hash of the mansion's rooms (LeaderboardMansionKey)
+    int     difficulty;         ///< 0 Easy, 1 Normal, 2 Hard
+    const char *mode;           ///< "solo", "coop", "arcade", "race"
+    long    score, seconds;
+    int     secrets;            ///< percent
+    int     numPlayers;
+    char    players[kMaxPlayers][64];
+    char    build[32];
+} OnlineRecord;
+typedef struct OnlineRecordLine {
+    char    players[kMaxPlayers][32];
+    int     numPlayers;
+    long    score, seconds;
+    int     secrets;
+} OnlineRecordLine;
+typedef struct OnlineBoard {
+    char    mode[8];
+    int     count;
+    OnlineRecordLine lines[kOnlineBoardSize];
+} OnlineBoard;
+int     OnlineSendRecord(const OnlineRecord *r, char *why, size_t whySize);
+void    LeaderboardNewGame(void);
+void    LeaderboardNoteCheat(void);
+const char *LeaderboardWhyNot(void);
+const char *LeaderboardMansionKey(void);
+const char *LeaderboardKnownKey(const char *mansion);
+void    LeaderboardMansionBeaten(char *line, size_t size);
+void    LeaderboardShowRecords(const char *mansion, int difficulty);
+int     OnlineGetRecords(const char *mansion, const char *mkey, int difficulty, OnlineBoard *boards, int max,
+                         char *why, size_t whySize);
 void OnlineShareState(void (*share)(void *, size_t));
 
 // Chat with the other computer's player (MMChat.c)
