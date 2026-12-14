@@ -537,6 +537,7 @@ Boolean MapOrPauseMustWait(Boolean pause);   ///< several computers, mid-frame: 
 Boolean InSharedGameFrame(void);             ///< several computers, mid-frame (MidnightMansion.c)
 void MapNoteSharedRoom(void);                ///< several computers: a picture of the room for the map (GameMap.c)
 void    NetDebugNote(const char *format, ...);    ///< testing aid: a line in the checksum dump  ///< a game on several computers (also once the others have gone)
+void    NetCrashNote(void);                      ///< the game is going down: the network logs to the disk
 void    NetKeepAlive(void);
 enum { kStatusPlaying = 0, kStatusInOptions = 1, kStatusPaused = 2 };
 void    NetSetStatus(Uint8 status);     ///< in Options, paused...: the others see it while they wait

@@ -26,6 +26,13 @@ elseif(MSVC)
   add_compile_options(/fp:precise)
 endif()
 
+# The test version: every run's logs in a folder of their own ("Test logs" next to the
+# preferences), with each network frame's state check and a rolling dump (make_dmg.sh test).
+option(MM_TEST_BUILD "Build the test version (logs for finding network and crash bugs)" OFF)
+if(MM_TEST_BUILD)
+  add_compile_definitions(MM_TEST_BUILD=1)
+endif()
+
 # SpriteWorld X fork (rendering/sprite engine)
 file(GLOB SWX_SOURCES src/swx/*.c)
 add_library(swx STATIC ${SWX_SOURCES})

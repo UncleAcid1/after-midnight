@@ -254,6 +254,13 @@ gone (it comes back when the group does).
 
 ## Testing aids
 
+**The test version** (`bash platform/macos/make_dmg.sh test` on a Mac, or `cmake -DMM_TEST_BUILD=ON`)
+keeps each run's logs in a folder of their own, `Test logs/<date and time>` next to the
+preferences: `log.txt` (what the game prints, and where it was if it crashes), and in a game on
+several computers `frames.txt` (each frame's state check) and `dump-a.txt` / `dump-b.txt`
+(everything that goes into it, the last one to two minutes; about 30 MB at most). When games get
+out of step, every player's folder from that run is needed to find out why.
+
 | Variable | Effect |
 |---|---|
 | `MM_DEBUG_START_ROOM=<resID>` | New games start in that room |

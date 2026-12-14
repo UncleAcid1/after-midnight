@@ -1853,6 +1853,18 @@ static Uint32 HashRect(Uint32 h, const SWRect *r)
 }
 
 static FILE *gDumpFile = NULL;      ///< testing aid: MM_DEBUG_CHECKSUM=all
+static Boolean gDumpRotate = false;  ///< the test version: two files in turn
+static char gDumpBase[1024];
+#define kDumpFramesPerFile  3600
+
+/// The game is going down (a crash): what the network logs have so far, to the disk.
+void NetCrashNote(void)
+{
+    if (gDumpFile != NULL) {
+        fprintf(gDumpFile, "== crash at frame %u\n", (unsigned)gNet.frame);
+        fflush(gDumpFile);
+    }
+}
 
 /// Testing aid (MM_DEBUG_CHECKSUM=all): a line in this frame's part of the dump.
 void NetDebugNote(const char *format, ...)
@@ -1904,10 +1916,25 @@ static Uint32 StateChecksum(void)
         char path[1024];
         dumpChecked = 1;
         if (c != NULL && strcmp(c, "all") == 0 && log != NULL) {
+#ifdef MM_TEST_BUILD
+            gDumpRotate = true;         // (dump-a.txt and dump-b.txt in turn, next to frames.txt)
+            snprintf(gDumpBase, sizeof(gDumpBase), "%s", log);
+            if (strrchr(gDumpBase, '/') != NULL)
+                strrchr(gDumpBase, '/')[1] = '\0';
+            snprintf(path, sizeof(path), "%sdump-a.txt", gDumpBase);
+#else
             snprintf(path, sizeof(path), "%s.dump", log);
+#endif
             dump = gDumpFile = fopen(path, "w");
             gSWRandomTrace = TraceRandom;
         }
+    }
+    if (dump != NULL && gDumpRotate && gNet.frame > 0 && gNet.frame % kDumpFramesPerFile == 0) {
+            // the test version keeps the last one or two minutes: the other file starts again
+        char path[1100];
+        fclose(dump);
+        snprintf(path, sizeof(path), "%sdump-%c.txt", gDumpBase, (gNet.frame / kDumpFramesPerFile) % 2 ? 'b' : 'a');
+        dump = gDumpFile = fopen(path, "w");
     }
     if (dump != NULL)
         fprintf(dump, "== frame %u\n", (unsigned)gNet.frame);
@@ -2248,8 +2275,16 @@ static void NetDesync(Uint32 frame, Uint32 here, Uint32 driver)
 
     printf("Relay co-op out of step at frame %u: checksum %08x here, %08x on %s's computer\n", (unsigned)frame,
            (unsigned)here, (unsigned)driver, NetPlayerName(GetActivePlayer()));
+#ifdef MM_TEST_BUILD
     snprintf(message, sizeof(message), "The game on this computer got out of step with %s's (at frame %u), so it "
-             "stops here. This is a bug: please send the log.", NetPlayerName(GetActivePlayer()), (unsigned)frame);
+             "stops here. Please send this run's folder in \"Test logs\" (next to the game's preferences), "
+             "and ask the others for theirs.", NetPlayerName(GetActivePlayer()), (unsigned)frame);
+    NetCrashNote();
+#else
+    snprintf(message, sizeof(message), "The game on this computer got out of step with %s's (at frame %u), so it "
+             "stops here. This is a bug: please send the log (After Midnight log.txt, next to the game's "
+             "preferences).", NetPlayerName(GetActivePlayer()), (unsigned)frame);
+#endif
     SendMessage(kMsgBye, NULL, 0);
     MMDoCustomDialog(gSpriteWorldP, message, 3);
     gEndGame = true;
@@ -2466,6 +2501,7 @@ void NetSetStatus(Uint8 status) { (void)status; }
 Uint8 NetPlayerStatus(int player) { (void)player; return 0; }
 Boolean NetPlayedTogether(void) { return false; }
 void NetDebugNote(const char *format, ...) { (void)format; }
+void NetCrashNote(void) {}
 void NetRedrawWhileWaiting(void) {}
 Boolean NetIsWaitingLong(void) { return false; }
 Boolean NetHostGame(void)

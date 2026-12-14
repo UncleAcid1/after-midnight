@@ -9,6 +9,13 @@
  */
 
 #include "MMGame.h"
+#if !defined(MM_PS3) && !defined(_WIN32)
+#include <execinfo.h>
+#include <signal.h>
+#include <time.h>
+#include <unistd.h>
+#define MM_HAVE_CRASH_LOG 1
+#endif
 
 // ---------------------------------------------------------------------------
 // Globals
@@ -179,12 +186,114 @@ SpriteLayerPtr gBackgroundScreenSpriteLayerP, gRearBackgroundPictureSpriteLayerP
 // ---------------------------------------------------------------------------
 // Startup
 
+#ifdef MM_HAVE_CRASH_LOG
+/// Where it was, into the log (stderr), as the game goes down.
+static void WriteBacktrace(void)
+{
+    void *frames[64];
+    int n = backtrace(frames, 64);
+
+    backtrace_symbols_fd(frames, n, STDERR_FILENO);
+}
+
+static void CrashHandler(int sig)
+{
+    static const char text[] = "\nThe game crashed (signal ";
+    char number[4] = { (char)('0' + sig / 10 % 10), (char)('0' + sig % 10), ')', '\n' };
+
+    if (write(STDERR_FILENO, text, sizeof(text) - 1) < 0 || write(STDERR_FILENO, number, 4) < 0)
+        _exit(1);
+    WriteBacktrace();
+    NetCrashNote();             // (the network logs, as far as they got)
+    signal(sig, SIG_DFL);
+    raise(sig);
+}
+
+static void AssertFailed(const char *filename, const char *functionname, int lineNum)
+{
+    SW_UNUSED(filename);
+    SW_UNUSED(functionname);
+    SW_UNUSED(lineNum);
+    WriteBacktrace();       // (SWAssertFail said which check, and quits after this)
+}
+
+/*  A Mac app has no terminal, so what the game prints (and a crash or a failed check, with
+    where it happened) goes to "After Midnight log.txt" next to the preferences; the last run's
+    is kept as "After Midnight log previous.txt". Run from a terminal, it prints there.
+
+    The test version (cmake -DMM_TEST_BUILD=ON; make_dmg.sh test) keeps each run's logs in a
+    folder of their own, "Test logs/<date and time>" next to the preferences: the log, and in a
+    game on several computers each frame's state check (frames.txt) and everything that goes into
+    it for the last minute or two (dump-a.txt, dump-b.txt), to compare with the others' when the
+    games get out of step. */
+static void StartLog(void)
+{
+    char path[1100], old[1100];
+    Boolean toFile = !isatty(STDOUT_FILENO);
+
+    signal(SIGSEGV, CrashHandler);
+    signal(SIGBUS, CrashHandler);
+    signal(SIGILL, CrashHandler);
+    signal(SIGFPE, CrashHandler);
+    signal(SIGABRT, CrashHandler);
+    SWSetAssertionFailureCallback(AssertFailed);
+#ifdef MM_TEST_BUILD
+    {
+        char folder[1000], stamp[64];
+        time_t now = time(NULL);
+        strftime(stamp, sizeof(stamp), "%Y-%m-%d %H.%M.%S", localtime(&now));
+        MMCreateDirectory(GetAppSupportPath(NULL), "Test logs");
+        snprintf(folder, sizeof(folder), "%s", GetAppSupportPath("Test logs"));
+        MMCreateDirectory(folder, stamp);
+        snprintf(folder + strlen(folder), sizeof(folder) - strlen(folder), "/%s", stamp);
+        snprintf(path, sizeof(path), "%s/frames.txt", folder);
+        if (getenv("MM_DEBUG_NET_LOG") == NULL)
+            setenv("MM_DEBUG_NET_LOG", path, 1);
+        if (getenv("MM_DEBUG_CHECKSUM") == NULL)
+            setenv("MM_DEBUG_CHECKSUM", "all", 1);
+        snprintf(path, sizeof(path), "%s/log.txt", folder);
+        old[0] = '\0';
+        if (toFile && freopen(path, "w", stdout) != NULL) {
+            setvbuf(stdout, NULL, _IOLBF, 0);
+            dup2(fileno(stdout), STDERR_FILENO);
+            setvbuf(stderr, NULL, _IONBF, 0);
+        } else
+            setvbuf(stdout, NULL, _IOLBF, 0);
+        printf("After Midnight test version: logs in %s\n", folder);
+        return;
+    }
+#endif
+#ifdef __APPLE__
+    if (!toFile)
+        return;
+    snprintf(path, sizeof(path), "%s", GetAppSupportPath("After Midnight log.txt"));
+    snprintf(old, sizeof(old), "%s", GetAppSupportPath("After Midnight log previous.txt"));
+    remove(old);
+    rename(path, old);
+    if (freopen(path, "w", stdout) == NULL)
+        return;
+    setvbuf(stdout, NULL, _IOLBF, 0);
+    dup2(fileno(stdout), STDERR_FILENO);    // one file, in the order things happened
+    setvbuf(stderr, NULL, _IONBF, 0);
+#else
+    SW_UNUSED(toFile);
+    SW_UNUSED(path);
+    SW_UNUSED(old);
+    setvbuf(stdout, NULL, _IOLBF, 0);       // (a log being kept by whoever started it is up to date)
+#endif
+}
+#endif
+
 int main(int argc, char *argv[])
 {
     SW_UNUSED(argc);
     SW_UNUSED(argv);
 #ifdef MM_PS3
     PS3PlatformInit(argc, argv);    // folders, the log on the USB drive
+#endif
+#ifdef MM_HAVE_CRASH_LOG
+    CreateAppSupportDirectories();  // (the log goes there)
+    StartLog();
 #endif
     InitVariables();
     Randomize();

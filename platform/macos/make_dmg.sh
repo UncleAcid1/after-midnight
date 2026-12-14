@@ -8,6 +8,8 @@
 #      game's icon on the disk itself
 #
 # Run it from Terminal (from anywhere):   bash platform/macos/make_dmg.sh
+# The test version (each run's logs kept in "Test logs", for finding network and crash bugs):
+#                                         bash platform/macos/make_dmg.sh test
 # or double-click the "Make After Midnight DMG" shortcut (server/mac/make_shortcuts.sh).
 #
 # The first run installs what it needs with Homebrew (cmake, sdl2, create-dmg). macOS asks
@@ -22,6 +24,13 @@ ROOT="$(pwd)"
 APP_NAME="Midnight Mansion HD"
 BUILD="$ROOT/build-release"
 DIST="$ROOT/dist"
+TEST_OPTION="-DMM_TEST_BUILD=OFF"
+SUFFIX=""
+if [ "$1" = "test" ]; then
+    BUILD="$ROOT/build-test"
+    TEST_OPTION="-DMM_TEST_BUILD=ON"
+    SUFFIX="-test"
+fi
 
 say() { printf '\n\033[1;33m==> %s\033[0m\n' "$1"; }
 fail() { printf '\n\033[1;31m%s\033[0m\n' "$1" >&2; exit 1; }
@@ -59,7 +68,7 @@ xcode-select -p >/dev/null 2>&1 || fail "Apple's command line tools are needed: 
 
 # ---------------------------------------------------------------------------------------------
 say "Building the game"
-cmake -S "$ROOT" -B "$BUILD" -DCMAKE_BUILD_TYPE=Release >/dev/null
+cmake -S "$ROOT" -B "$BUILD" -DCMAKE_BUILD_TYPE=Release "$TEST_OPTION" >/dev/null
 cmake --build "$BUILD" -j "$(sysctl -n hw.ncpu)"
 APP="$BUILD/$APP_NAME.app"
 [ -d "$APP" ] || fail "The build didn't make $APP_NAME.app."
@@ -79,7 +88,7 @@ if [ -d .git ] && [ "$VERSION" != "dev" ]; then
 fi
 CHIP="$(uname -m)"
 [ "$CHIP" = "arm64" ] && CHIP="AppleSilicon" || CHIP="Intel"
-DMG="$DIST/After-Midnight-$VERSION-macOS-$CHIP.dmg"
+DMG="$DIST/After-Midnight-$VERSION-macOS-$CHIP$SUFFIX.dmg"
 
 STAGE="$BUILD/dmg-staging"
 rm -rf "$STAGE"

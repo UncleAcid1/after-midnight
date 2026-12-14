@@ -8,6 +8,7 @@ __pycache__/
 mmhd-state/
 admin.sock
 build-release/
+build-test/
 dist/
 # never commit private keys or server settings
 *.key
