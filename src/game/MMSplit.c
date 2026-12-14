@@ -1404,7 +1404,8 @@ static void DrawRemotePlayerStatus(Split *s, SplitPlayer *p, int line, Uint32 no
              0, rgb[0], rgb[1], rgb[2], 0.95f);
 }
 
-static const char *kPauseChoices[] = { "Resume", "Quit to title" };
+static const char *kPauseChoices[] = { "Resume", "Options", "Quit to title" };
+#define kNumPauseChoices 3
 
 /// Bricks as big as the mansion's own walls look in the views.
 static float BrickSize(Split *s)
@@ -1561,7 +1562,7 @@ static void Compose(Split *s)
     if (s->end != kEndNone && s->end != kEndQuit && SDL_GetTicks() - s->endShownAt > 1500)
         DrawResults(s);
     else if (s->paused)
-        DrawMenu(s, "Paused", kPauseChoices, 2, 0);
+        DrawMenu(s, "Paused", kPauseChoices, kNumPauseChoices, 0);
 
     glColor4f(1, 1, 1, 1);
     SDL_GL_SwapWindow(gSpriteWorldP->mainWindow);
@@ -1590,6 +1591,27 @@ static void TogglePauseMenu(Split *s)
     }
 }
 
+/*  The pause menu's Options: the usual Options dialog over the whole window, while this computer's
+    games stay paused (on several computers the others play on). The Fun tab, which changes how the
+    game plays for everyone, is greyed out until the game is over (MMExtrasUI.c). */
+static void OpenOptions(Split *s)
+{
+    int i;
+
+    SWRect r;
+
+    pBindFramebuffer(GL_FRAMEBUFFER, 0);
+    glDisable(GL_SCISSOR_TEST);
+    glViewport(0, 0, s->windowW, s->windowH);
+    SWSetRect(&r, 0, 0, (short)s->windowW, (short)s->windowH);     // the whole window, not a player's view
+    gSpriteWorldP->slotTargetHeight = s->windowH;
+    SWSetSpriteWorldSlot(gSpriteWorldP, &r);
+    MMDoOptionsDialog();
+    ResizeSplit(s);                 // (the window may have changed: full screen, stretching)
+    for (i = 0; i < s->numPlayers; i++)
+        s->players[i].queueHead = s->players[i].queueTail;     // keys pressed in the dialog
+}
+
 static void HandlePauseInput(Split *s, int press)
 {
     if (s->end != kEndNone) {
@@ -1598,12 +1620,14 @@ static void HandlePauseInput(Split *s, int press)
         return;
     }
     if (press == kPadUp)
-        s->pauseChoice = (s->pauseChoice + 1) % 2;
+        s->pauseChoice = (s->pauseChoice + kNumPauseChoices - 1) % kNumPauseChoices;
     else if (press == kPadDown)
-        s->pauseChoice = (s->pauseChoice + 1) % 2;
+        s->pauseChoice = (s->pauseChoice + 1) % kNumPauseChoices;
     else if (press == kPadAccept) {
         if (s->pauseChoice == 0)
             TogglePauseMenu(s);
+        else if (s->pauseChoice == 1)
+            OpenOptions(s);
         else {
             TogglePauseMenu(s);
             s->end = kEndQuit;
