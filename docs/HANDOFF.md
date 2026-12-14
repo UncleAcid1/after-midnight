@@ -32,9 +32,33 @@ plus the work below). All of it is pushed. The owner's priority is **Arcade Spli
 - Invites: Bob on the title screen saw Ann's invitation, accepted, and joined her online
   Arcade game.
 - Arcade online series (lag proxy, random keys, tour): 2-1, 3-1, 4-0 clean (same team state on
-  every computer). **3-2 was not**: the host's team log stopped at 210 s while the others went
-  on (g1 then differed). Possibly the machine was overloaded (4 cores, up to 7 games running);
-  rerun alone with `trial2.sh` (it takes a gdb backtrace of a computer whose team log stops).
+  every computer), and 4-1, 4-2 too. **3-2 froze a computer, twice**: see the next section.
+
+## A reproducible freeze in online Arcade (most important)
+
+The 3-player Arcade trial on mansion 2 with random-key seed 232 froze one computer **twice**
+(the host the first time, guest g1 the second; the others then saw it as having left). The
+second time a gdb backtrace was taken while it was stuck, just after that player's 33rd death
+(log: "Bob goes to room 16900", "Bob died in room 16900"):
+
+```
+#0 BlinkingSpriteFrameProc        SpriteFrameProcs.c:263
+#1 SWProcessSpriteAt              swx/SpriteWorld.c:1075
+#2 SWProcessSpriteLayer           swx/SpriteWorld.c:999
+#3 SWProcessStartedFrame / SWProcessSpriteWorld
+#5 RunAnimationCoreInFrame        MidnightMansion.c:1559
+#8 PlayerMain                     MMSplit.c:1185 (a split-screen coroutine)
+```
+
+Nothing there loops by itself (`SWAddSprite` refuses a sprite that's already in a layer), so
+the layer's sprite list probably loops: a sprite freed or re-linked while still in a layer
+(dead-hero layer, the blinking respawned hero), so `nextSpriteP` never reaches NULL. Suspects:
+the code added for Arcade that moves or rebuilds hero sprites (`MMRoomSync.c` room snapshots,
+`RoomSyncIsHeroLayer`, the puppets of other players in `MMSplit.c`), deaths and respawns in a
+room another player keeps. Next steps: a cycle check in `SWProcessSpriteLayer` (count past,
+say, 10000 sprites: log the layer and break; test builds could abort with a backtrace), then
+rerun the trial (`MODE=2 SEED=232 TOUR=150`, 3 players, mansion 2, 300 s, with the lag
+proxies) until it happens, and find who links the sprite twice.
 
 ## Not yet tested (do these)
 
@@ -56,7 +80,7 @@ plus the work below). All of it is pushed. The owner's priority is **Arcade Spli
    `MM_DEBUG_CHEATS`/`MM_DEBUG_LIVES`) **or the game is tampered with** (e.g. a checksum of the
    mansion data and the program build; custom mansions keyed by a hash of their file). The
    server should validate ranges and rate-limit; store in its state directory.
-2. Rerun the 3-2 Arcade trial on an idle machine and find the host stall, if any.
+2. (The freeze above comes first, before the leaderboard if time is short.)
 3. The rest of the old plan: leaving mid-game (Arcade: a killed guest or host), hardening the
    online system, custom mansion browser, speed.
 
