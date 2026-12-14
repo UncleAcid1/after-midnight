@@ -88,12 +88,26 @@ Newest first. Commits on `claude/sharp-pasteur-at2grn`:
 2. Make the Multiplayer screen's Friends view open `RunFriendsScreen(true, ...)` and join the
    returned code (see `FriendChosen` / `StartNetworkGame(kRowFriend, ...)`). Show pictures in
    other places too (lobby rows, Arcade name tags) if it fits.
-3. PS3 build (`docker ... make -f platform/ps3/Makefile`) and RPCS3 check of the screen and the
+3. **Redo the multiplayer "Choose a mansion" screen.** Owner's words: "super messed up and
+   overlaps; refine it and make it pretty with imagery". Today it's a `DoSimpleChoiceDialog` text
+   list in `StartNetworkGame` (`src/game/MMMultiplayerScreen.c`, ~line 795): "A mansion from the
+   game", "A custom mansion", and "Continue <save> (<detail>)" lines that run over each other.
+   Wanted:
+   - A proper scrollable screen in the same style as the Friends screen (reuse its drawing kit).
+   - Each mansion shown as a picture of its **first room**, taken like the in-game map takes
+     room pictures (`UpdateCurRoomPreviewInMapCache` / `TakeSharedRoomPicture` in `GameMap.c`;
+     render offscreen and cache to a file per mansion and difficulty).
+   - A border around each picture and the mansion's name beside it.
+   - Each **save** from these sessions listed with its own picture (the room it was saved in),
+     name, players and date, and **only the saves made by this same set of players**
+     (`MultiSaveListForCurrentGroup`; `MultiSaveInfo` has ids/names/characters).
+   - Easy to read, nothing overlapping; mouse wheel, keys and controller scroll it.
+4. PS3 build (`docker ... make -f platform/ps3/Makefile`) and RPCS3 check of the screen and the
    USB picker. The PS3's GL layer supports QUADS/TRIANGLES, RGBA textures, glTexSubImage2D and
    glRotatef.
-4. Leaderboard: write `LeaderboardShowRecords` (e.g. on the High Scores screen), test sending
+5. Leaderboard: write `LeaderboardShowRecords` (e.g. on the High Scores screen), test sending
    from a co-op/Arcade game as host, and document it in docs/EXTRAS.md and ONLINE.md.
-5. Untested handoff items below, then the old plan (leaving mid-game, hardening, custom mansion
+6. Untested handoff items below, then the old plan (leaving mid-game, hardening, custom mansion
    browser, speed).
 
 ## For the owner (Thom), when this is released
