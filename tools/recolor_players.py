@@ -51,6 +51,11 @@ PARTS = {
 }
 # Jack's main hue for each piece (the new hue = target + (hue - this), so the shading keeps its
 # small variations).
+# Hat pixels this bright are Jack's hair (the straw's highlights stay below it).
+HAIR_MIN_VALUE = 0.93
+# A blue-purple patch smaller than this above the bandana is an eye, not the shirt.
+EYE_MAX_PIXELS = 20
+
 BASE_HUE = {"shirt": 240, "bandana": 0, "hat": 40, "trousers": 60}
 
 # The characters: for each piece, the new hue, and how saturation and brightness scale.
@@ -171,8 +176,31 @@ def find_part_masks(name, frame_index, rgba):
                     keep[k] = False                     # the open mouth, above the knot
                 elif name == "00128.png" and frame_index in YOYO_FRAMES and (xs.mean() > 85 or ys.mean() > 70):
                     keep[k] = False                     # the yo-yo
-        masks[part] = fill_small_holes(keep[labels])
+        mask = keep[labels]
+        if part == "hat":
+            # Jack's hair is the same orange as the straw, only brighter: its bright tips and
+            # highlights touching the brim are hair, not hat.
+            mask &= ~(v >= HAIR_MIN_VALUE)
+            mask = touching(mask, seed)
+        masks[part] = fill_small_holes(mask)
+    if "shirt" in masks and "bandana" in masks and masks["bandana"].any():
+        # The iris is the shirt's blue-purple: a small patch above the bandana is an eye.
+        labels, n = components(masks["shirt"])
+        top = np.nonzero(masks["bandana"])[0].mean()
+        for k in range(1, n + 1):
+            ys, xs = np.nonzero(labels == k)
+            if len(ys) < EYE_MAX_PIXELS and ys.mean() < top:
+                masks["shirt"][ys, xs] = False
     return masks, h, s, v
+
+
+def touching(mask, seed):
+    """The patches of mask that touch some of seed."""
+    labels, n = components(mask)
+    keep = np.zeros(n + 1, dtype=bool)
+    keep[np.unique(labels[seed & mask])] = True
+    keep[0] = False
+    return keep[labels]
 
 
 def fill_small_holes(mask, biggest=6):
