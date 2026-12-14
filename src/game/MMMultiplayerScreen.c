@@ -199,8 +199,7 @@ static void LoadLobby(void)
             gMP.numPlayers = SDL_clamp(atoi(value), 2, kMaxPlayers);
         else if (sscanf(key, "profile_%d", &p) == 1 && p >= 1 && p <= kMaxPlayers)
             snprintf(gMP.profiles[p - 1], sizeof(gMP.profiles[0]), "%s", value);
-        else if (sscanf(key, "character_%d", &p) == 1 && p >= 1 && p <= kMaxPlayers)
-            gMP.characters[p - 1] = SDL_clamp(atoi(value), 0, kNumCharacters - 1);
+        // (character_n is no longer read: a player's place decides their character)
         else if (sscanf(key, "controls_%d", &p) == 1 && p >= 1 && p <= kMaxPlayers)
             gMP.inputs[p - 1] = SDL_clamp(atoi(value), 0, kNumSplitInputs - 1);
     }
@@ -362,6 +361,8 @@ void EnterMultiplayerScreen(void)
             gMP.inputs[i] = kSplitInputPad1 + i;
 #endif
     }
+    for (i = 0; i < kMaxPlayers; i++)           // player 1 Jack, players 2-4 the recoloured Jacks
+        gMP.characters[i] = i < kNumCharacters ? i : kCharacterJack;
         // player 1 is whoever is signed in
     SWCopyPascalStringToCString((ConstStringPtr)gCurrentPlayerName, name);
     for (i = 1; i < gMP.numPlayers; i++)
@@ -997,9 +998,7 @@ static void ActivateRow(Row *r)
         case kRowPlayer:
             if (gMP.field == 0)
                 ChooseProfile(r->arg);
-            else if (gMP.field == 1)
-                gMP.characters[r->arg] = (gMP.characters[r->arg] + 1) % kNumCharacters;
-            else {
+            else if (gMP.field == 2) {
                 int input = AskControls(r->arg, false);
                 if (input >= 0)
                     SetPlayerControls(r->arg, input);
@@ -1380,12 +1379,12 @@ static void HandleMenuInput(void)
             MoveRow(1);
         if (presses & kPadLeft) {
             if (r != NULL && r->kind == kRowPlayer && gMP.field > 0)
-                gMP.field--;
+                gMP.field = 0;          // (the character, in the middle, follows the player's place)
             else
                 gMP.column = 0;
         }
         if ((presses & kPadRight) && r != NULL && r->kind == kRowPlayer && gMP.field < 2)
-            gMP.field++;
+            gMP.field = 2;
         if ((presses & kPadAccept) && r != NULL) {
             MMPlaySound(0x0b, 8, 1);
             ActivateRow(r);
@@ -1801,7 +1800,7 @@ static void DrawPlayerRow(const Row *r, Boolean focused, float alpha)
         fields[2] = missing[p];
     }
     for (f = 0; f < numFields; f++) {
-        Boolean on = focused && gMP.field == f;
+        Boolean on = focused && gMP.field == f && f != 1;     // (the character can't be changed)
         float x1 = f + 1 < numFields ? fx[f + 1] - 10 : kWindowRight - 36;
         if (on)
             Fill(fx[f] - 8, r->top + 10, x1, r->bottom - 8, 1, 0.85f, 0.4f, 0.16f * alpha);
@@ -1809,7 +1808,7 @@ static void DrawPlayerRow(const Row *r, Boolean focused, float alpha)
              on ? 1.0f : (f == 1 ? rgb[1] : 0.9f), on ? 0.6f : (f == 1 ? rgb[2] : 0.82f),
              alpha * (gMP.profiles[p][0] || f > 0 ? 1.0f : 0.6f));
     }
-    if (focused && gMP.field > 0)
+    if (focused && gMP.field == 2)
 #ifdef MM_PS3
         Text(gMP.font, 12, "Cross: change", kWindowRight - 36, r->top + 12, 2, 0.8f, 0.8f, 0.7f, alpha * 0.7f);
 #else

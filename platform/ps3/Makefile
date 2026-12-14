@@ -117,6 +117,8 @@ $(OUT)/$(PKGNAME).pkg: $(OUT)/EBOOT.elf $(PLATFORM)/ICON0.PNG $(PLATFORM)/PIC1.P
 	@$(SFO) --title "$(TITLE)" --appid "$(APPID)" -f $(OUT)/sfo.xml $(OUT)/pkg/PARAM.SFO
 	@cp -R "$(GAMEDATA)" "$(OUT)/pkg/USRDIR/Game Data"
 	@cp -R "$(ROOT)/extras" "$(OUT)/pkg/USRDIR/Game Data Extras"
+	@# (Henry's unfinished art stays out of the game)
+	@rm -rf "$(OUT)/pkg/USRDIR/Game Data Extras/Sprites/henry-wip"
 	@# each mansion folder as one file: the PS3 installs 120,000 small files very slowly
 	@python3 $(PLATFORM)/pack_mansions.py "$(OUT)/pkg/USRDIR/Game Data/Mansions" \
 	  "$(OUT)/pkg/USRDIR/Game Data Extras/Custom Mansions"

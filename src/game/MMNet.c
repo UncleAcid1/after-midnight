@@ -514,7 +514,7 @@ static void SetLocalPlayerEntry(int player)
     SWCopyPascalStringToCString((ConstStringPtr)gCurrentPlayerName, name);
     snprintf(gNet.names[player], sizeof(gNet.names[player]), "%.63s", name);
     snprintf(gNet.ids[player], sizeof(gNet.ids[player]), "%s", OnlineMyID());
-    gNet.characters[player] = (Uint8)GetPlayerCharacter(0);
+    gNet.characters[player] = (Uint8)(player < kNumCharacters ? player : 0);    // a player's place decides
 }
 
 /// Host, before the game: a guest went away; the ones after them move up.
@@ -531,7 +531,7 @@ static void RemoveGuestBeforeStart(int linkIndex)
     for (p = player; p < gNet.numPlayers - 1; p++) {
         memcpy(gNet.names[p], gNet.names[p + 1], sizeof(gNet.names[p]));
         memcpy(gNet.ids[p], gNet.ids[p + 1], sizeof(gNet.ids[p]));
-        gNet.characters[p] = gNet.characters[p + 1];
+        gNet.characters[p] = (Uint8)(p < kNumCharacters ? p : 0);
     }
     gNet.numPlayers--;
     for (i = 0; i < gNet.numLinks; i++)
@@ -609,7 +609,7 @@ static void HandleMessage(NetLink *link, int from, Uint8 type, const Uint8 *payl
                 break;
             p = gNet.numPlayers++;
             link->player = p;
-            gNet.characters[p] = payload[1] < kNumCharacters ? payload[1] : 0;
+            gNet.characters[p] = (Uint8)(p < kNumCharacters ? p : 0);  // their place, not their choice
             snprintf(gNet.ids[p], sizeof(gNet.ids[p]), "%.14s", (const char *)payload + 2);
             snprintf(gNet.names[p], sizeof(gNet.names[p]), "%.*s", length - 16 > 63 ? 63 : length - 16,
                      (const char *)payload + 16);

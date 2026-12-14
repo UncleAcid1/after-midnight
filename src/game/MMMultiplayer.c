@@ -62,11 +62,20 @@ Boolean IsRelayGame(void)
     return gMulti.numPlayers > 1 && !gMulti.split;
 }
 
-/// Sets who plays (from the multiplayer screen). profiles may be NULL to keep them.
+/// Each player's character follows their place: player 1 Jack, players 2-4 the recoloured Jacks
+/// (extras/Sprites/player2-4). The same on every computer, whatever was chosen or saved before.
+static int SlotCharacter(int player)
+{
+    return player >= 0 && player < kNumCharacters ? player : kCharacterJack;
+}
+
+/// Sets who plays (from the multiplayer screen). profiles may be NULL to keep them. (characters
+/// is no longer used: see SlotCharacter.)
 void SetMultiplayerPlayers(int numPlayers, char profiles[][64], const int *characters, Boolean split)
 {
     int p, n = numPlayers < 1 ? 1 : numPlayers > kMaxPlayers ? kMaxPlayers : numPlayers;
 
+    (void)characters;
     gMulti.numPlayers = n;
     gMulti.split = split && n > 1;
     gMulti.active = 0;
@@ -74,8 +83,7 @@ void SetMultiplayerPlayers(int numPlayers, char profiles[][64], const int *chara
     for (p = 0; p < n; p++) {
         if (profiles != NULL)
             snprintf(gMulti.profiles[p], sizeof(gMulti.profiles[p]), "%s", profiles[p]);
-        if (characters != NULL && characters[p] >= 0 && characters[p] < kNumCharacters)
-            gMulti.character[p] = characters[p];
+        gMulti.character[p] = SlotCharacter(p);
         if (p > 0)
             LoadLifetimeStats((short)p, gMulti.profiles[p]);
     }
@@ -338,7 +346,7 @@ void MultiplayerSetNetworkPlayers(void)
     gMulti.split = false;
     for (p = 0; p < gMulti.numPlayers; p++) {
         snprintf(gMulti.profiles[p], sizeof(gMulti.profiles[p]), "%s", NetPlayerName(p));
-        gMulti.character[p] = NetPlayerCharacter(p);
+        gMulti.character[p] = SlotCharacter(p);     // (not NetPlayerCharacter: older builds sent their own)
     }
 }
 
@@ -444,8 +452,6 @@ int MultiplayerContinueSave(const char *path)
         for (i = 0; i < info.numPlayers; i++)
             if (strcmp(info.ids[i], ids[p]) == 0) {
                 gMulti.loot[p] = info.loot[i];
-                if (info.characters[i] >= 0 && info.characters[i] < kNumCharacters)
-                    gMulti.character[p] = info.characters[i];
             }
         if (strcmp(ids[p], info.turnID) == 0)
             active = p;
