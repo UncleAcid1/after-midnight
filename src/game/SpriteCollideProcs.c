@@ -708,6 +708,7 @@ void GetObject(SpritePtr spriteP)
             gotIt = AddItemToStats(kShieldItem);
             if (gotIt) {
                 gObjects.counts[kShieldItem]++;
+                CoopShieldPickedUp();
                 WriteCStringToFile("Got shield.\r");
             }
             break;

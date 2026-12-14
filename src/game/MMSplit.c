@@ -415,8 +415,12 @@ static void RegisterSharedState(Split *s)
         RoomSyncShareState(Share);
         SHARE(gScore);
         SHARE(gOldScore);
-        SHARE(gObjects);
-        SHARE(gNumItemsBeingCarried);
+            // ...but not the shields: each player has their own (MMCoopSync.c), so each one's
+            // status bar holds their own items
+        Share(&gObjects.counts[0], kShieldItem * sizeof(gObjects.counts[0]));
+        SHARE(gObjects.hasLantern);
+        SHARE(gObjects.hasBackpack);
+        SHARE(gLastSavePedestalObjectID);       // the save statue stands where the team saved
         SHARE(gNumSecretsFound);
     }
     ComputeRanges(s);
@@ -654,11 +658,12 @@ static void RouteKey(Split *s, SDL_Event *e)
     int control = LeftKeyboardControl(e->key.keysym.scancode), owner;
     SDL_Keycode sym = e->key.keysym.sym;
 
-        // testing aid (MM_DEBUG_CHEATS): F5/F6 player 1 finishes/dies, F7/F8 player 2, ...
+        // testing aid (MM_DEBUG_CHEATS): F5/F6 player 1 finishes/dies, F7/F8 player 2, ...;
+        // with Shift, picks up / uses up a shield
     if (sym >= SDLK_F5 && sym <= SDLK_F12 && getenv("MM_DEBUG_CHEATS") != NULL) {
         int player = (sym - SDLK_F5) / 2;
         if (e->type == SDL_KEYDOWN && player < s->numPlayers)
-            s->players[player].debugAction = (sym - SDLK_F5) % 2 + 1;
+            s->players[player].debugAction = (sym - SDLK_F5) % 2 + 1 + ((e->key.keysym.mod & KMOD_SHIFT) ? 2 : 0);
         return;
     }
 
@@ -870,6 +875,8 @@ static void SyncSharedStatusBar(SplitPlayer *p)
 {
     if (gSplit->mode != kSplitModeCoop)
         return;
+    CoopGiveTeamShields();
+    CoopShowSaveStatue();
     if (memcmp(&p->lastObjects, &gObjects, sizeof(gObjects)) != 0) {
         RestoreStatsFromObjectsCarried();
         p->lastObjects = gObjects;
@@ -1138,7 +1145,17 @@ static void PlayerMain(void *arg)
         if (p->debugAction != 0 && gCurrentGameMode == kPlayingGameMode) {
             if (p->debugAction == 1)
                 gBeatTheMansion = true;
-            else if (GetHeroSprite() != NULL && !HERO(GetHeroSprite())->isDead)
+            else if (p->debugAction == 3) {
+                if (AddItemToStats(kShieldItem)) {
+                    gObjects.counts[kShieldItem]++;
+                    CoopShieldPickedUp();
+                }
+            } else if (p->debugAction == 4) {
+                if (gObjects.counts[kShieldItem] > 0) {
+                    RemoveItemFromStats(kShieldItem);
+                    gObjects.counts[kShieldItem]--;
+                }
+            } else if (GetHeroSprite() != NULL && !HERO(GetHeroSprite())->isDead)
                 KillHero(GetHeroSprite());
             p->debugAction = 0;
         }

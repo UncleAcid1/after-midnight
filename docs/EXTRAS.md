@@ -140,7 +140,9 @@ from the keeper's (`src/game/MMRoomSync.c`), so the enemies follow the keeper's 
 secrets and the score are shared; treasure one player takes vanishes for the others with a puff
 of smoke; the status bars all show the team's items. Lives are each player's own: whoever runs
 out sits out (their view says so) and the others play on. Anyone reaching the exit wins it for
-the team; when everyone is out it's over.
+the team; when everyone is out it's over. Shields are each player's own: a shield one player picks up gives every player
+one, and a shield used is gone only for whoever used it. The save statue stands on the
+pedestal where the team saved last, in everyone's copy.
 
 **Ghost Race**: everyone plays their own copy of the mansion — a key turned or a switch
 flipped on your screen does nothing to anyone else's. Rivals in the same room show as ghosts,
@@ -283,7 +285,7 @@ out of step, every player's folder from that run is needed to find out why.
 | `MM_DEBUG_PROFILES=Ann,Bob` | With `MM_DEBUG_SPLIT`: the players' profiles (so saves have IDs) |
 | `MM_DEBUG_SPLIT_CONTINUE=1` | With `MM_DEBUG_PROFILES`: split screen continues those players' newest Arcade Split Screen save |
 | `MM_DEBUG_NO_ROOM_SYNC=1` | Arcade Split Screen: each player's copy of a room runs on its own (to compare) |
-| `MM_DEBUG_CHEATS=1` | F6 loses a life (in a game on several computers, on the one with the turn, and the others follow); in split screen F5/F6 player 1 finishes/dies, F7/F8 player 2, F9/F10, F11/F12 |
+| `MM_DEBUG_CHEATS=1` | F6 loses a life (in a game on several computers, on the one with the turn, and the others follow); in split screen F5/F6 player 1 finishes/dies, F7/F8 player 2, F9/F10, F11/F12; with Shift, that player picks up / uses up a shield |
 | `MM_OLD_MULTIPLAYER_DIALOG=1` | Multiplayer opens the old simple dialog instead of the screen |
 | `MM_DEBUG_PAD=1` | F5-F8 d-pad, F9 A, F10 B, F11 X, F12 Y (controller menus without a controller) |
 | `MM_LOBBY=<host:port>` | The lobby server for online play (instead of `Online.txt`) |
