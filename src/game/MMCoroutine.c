@@ -4,19 +4,121 @@
  * The context switch saves the callee-saved registers on the old stack, stores the stack
  * pointer and loads the other one: x86-64 (System V: Linux and macOS), ARM64 (AAPCS64:
  * Linux and Apple Silicon) and the PS3's PPC64 (64-bit ELF v1). ucontext isn't used because
- * it doesn't work on Apple Silicon.
+ * it doesn't work on Apple Silicon. On Windows, whose x64 calling convention and stack checks
+ * differ, Windows' own fibers do the switching (the first section below).
  */
 
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
-#if defined(MM_PS3)
+#if defined(_WIN32)
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>        // (this file uses none of the game's own names)
+#elif defined(MM_PS3)
 #include <malloc.h>
 #else
 #include <sys/mman.h>
 #include <unistd.h>
 #endif
 #include "MMCoroutine.h"
+
+#if defined(_WIN32)
+// ---------------------------------------------------------------------------
+// Windows: fibers
+
+struct MMCoroutine {
+    void           *fiber;
+    MMCoroutineProc proc;
+    void           *arg;
+    int             finished;
+};
+
+static MMCoroutine *gRunning = NULL;
+static void *gCallerFiber = NULL;       ///< the fiber that resumed the running coroutine
+
+static VOID WINAPI CoroutineFiber(LPVOID param)
+{
+    MMCoroutine *co = (MMCoroutine *)param;
+
+    co->proc(co->arg);
+    co->finished = 1;
+    gRunning = NULL;
+    SwitchToFiber(gCallerFiber);        // never comes back (a fiber must not return)
+    abort();
+}
+
+MMCoroutine *MMCoroutineCreate(MMCoroutineProc proc, void *arg, size_t stackSize)
+{
+    MMCoroutine *co = calloc(1, sizeof(MMCoroutine));
+
+    if (co == NULL)
+        return NULL;
+    co->proc = proc;
+    co->arg = arg;
+    co->fiber = CreateFiberEx(stackSize, stackSize, FIBER_FLAG_FLOAT_SWITCH, CoroutineFiber, co);
+    if (co->fiber == NULL) {
+        free(co);
+        return NULL;
+    }
+    return co;
+}
+
+void MMCoroutineDispose(MMCoroutine *co)
+{
+    if (co == NULL || co == gRunning)
+        return;
+    DeleteFiber(co->fiber);
+    free(co);
+}
+
+void MMCoroutineResume(MMCoroutine *co)
+{
+    if (co == NULL || co->finished || gRunning != NULL)
+        return;
+    if (!IsThreadAFiber())              // (the first time: the game's own thread becomes one)
+        ConvertThreadToFiberEx(NULL, FIBER_FLAG_FLOAT_SWITCH);
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Warray-bounds"     // (GCC misreads the gs: read in GetCurrentFiber)
+    gCallerFiber = GetCurrentFiber();
+#pragma GCC diagnostic pop
+    gRunning = co;
+    SwitchToFiber(co->fiber);
+    gRunning = NULL;
+}
+
+void MMCoroutineYield(void)
+{
+    MMCoroutine *co = gRunning;
+
+    if (co == NULL)
+        return;
+    gRunning = NULL;
+    SwitchToFiber(gCallerFiber);
+    gRunning = co;
+}
+
+MMCoroutine *MMCoroutineCurrent(void)
+{
+    return gRunning;
+}
+
+int MMCoroutineIsFinished(const MMCoroutine *co)
+{
+    return co == NULL || co->finished;
+}
+
+/// For the split screen state swap: these must survive switching between players' globals.
+void MMCoroutineGetState(void **addrP, size_t *sizeP, void **addr2P, size_t *size2P)
+{
+    *addrP = &gRunning;
+    *sizeP = sizeof(gRunning);
+    *addr2P = &gCallerFiber;
+    *size2P = sizeof(gCallerFiber);
+}
+
+#else
+// ---------------------------------------------------------------------------
+// Everything else: a context switch of our own
 
 struct MMCoroutine {
     void           *sp;         ///< saved stack pointer while not running
@@ -336,3 +438,5 @@ void MMCoroutineGetState(void **addrP, size_t *sizeP, void **addr2P, size_t *siz
     *addr2P = &gCallerSP;
     *size2P = sizeof(gCallerSP);
 }
+
+#endif

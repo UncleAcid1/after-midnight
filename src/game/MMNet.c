@@ -30,6 +30,7 @@
  */
 
 #include <stdarg.h>
+#include <time.h>
 #include "MMGame.h"
 #include "MMProtos.h"
 
@@ -48,6 +49,9 @@
 #define MM_HAVE_SOCKETS 1
 #elif defined(MM_PS3)
 #include "PS3Net.h"                          // the PS3's sockets, with what PSL1GHT lacks
+#define MM_HAVE_SOCKETS 1
+#elif defined(_WIN32)
+#include "WinNet.h"                          // Winsock, looking like BSD sockets
 #define MM_HAVE_SOCKETS 1
 #endif
 
@@ -649,6 +653,8 @@ static void HandleMessage(NetLink *link, int from, Uint8 type, const Uint8 *payl
         case kMsgRoster:        // host to guests: who's playing, and which one you are
             if (gNet.isHost || length < 2 || payload[0] < 2 || payload[1] >= payload[0] || payload[1] >= kMaxPlayers)
                 break;
+            if (gNet.inGame || gNet.startReceived)
+                break;              // (only before the start: the players can't change during a game)
             gNet.numPlayers = payload[0] > kMaxPlayers ? kMaxPlayers : payload[0];
             gNet.localPlayer = payload[1];
             for (p = 0, n = 2; p < gNet.numPlayers && n + 16 <= length; p++) {
@@ -726,7 +732,7 @@ static void HandleMessage(NetLink *link, int from, Uint8 type, const Uint8 *payl
             }
             break;
         case kMsgStart:
-            if (!gNet.isHost && length <= (int)sizeof(gNet.startPayload)) {
+            if (!gNet.isHost && !gNet.inGame && !gNet.startReceived && length <= (int)sizeof(gNet.startPayload)) {
                 memcpy(gNet.startPayload, payload, (size_t)length);
                 gNet.startLen = length;
                 gNet.startReceived = true;
@@ -2297,7 +2303,7 @@ static void NetContinueAlone(void)
         SWSetFixedClock(gSpriteWorldP, false);
         SWSetSpriteWorldMaxFPS(gSpriteWorldP, 60);
     }
-    for (p = 0; p < gNet.numPlayers; p++)
+    for (p = 0; p < gNet.numPlayers && p < kMaxPlayers; p++)
         if (p != gNet.localPlayer && !gNet.removed[p]) {
             gNet.removed[p] = true;
             MultiplayerPlayerLeft(p);       // (their turn: it comes to this player, no life lost)

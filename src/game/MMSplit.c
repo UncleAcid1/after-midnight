@@ -263,6 +263,19 @@ static void FindSegments(Split *s)
     s->segments[1].size = (size_t)(__mm_game_bss_end - __mm_game_bss_start);
     s->numSegments = 2;
 }
+#elif defined(_WIN32)
+/*  Windows (MinGW): the program's own .data and .bss, which GNU ld marks; the C library and
+    SDL are DLLs with their own, as on Linux. */
+extern char __data_start__[], __data_end__[], __bss_start__[], __bss_end__[];
+
+static void FindSegments(Split *s)
+{
+    s->segments[0].addr = (unsigned char *)__data_start__;
+    s->segments[0].size = (size_t)(__data_end__ - __data_start__);
+    s->segments[1].addr = (unsigned char *)__bss_start__;
+    s->segments[1].size = (size_t)(__bss_end__ - __bss_start__);
+    s->numSegments = 2;
+}
 #else
 extern char __data_start[], _end[];
 

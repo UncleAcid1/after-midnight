@@ -307,6 +307,8 @@ void    KeepMusicPlaying(void);
 // MyFileUtils.c (was MyFileUtilsMac.c)
 
 int     MMCreateDirectory(const char *parentPath, const char *folderName);
+/// Whether a name read from that folder is an ordinary file (not a folder).
+Boolean MMIsFileInFolder(const char *folder, const char *name);
 Boolean DoesFileOrFolderExistInPath(const char *parentPath, const char *name);
 Boolean DoesFileOrFolderExist(const char *path);
 void    SetFileCreatorAndTypeForPath(const char *path, Uint32 creator, Uint32 fileType);

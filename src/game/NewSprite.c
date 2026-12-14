@@ -772,8 +772,13 @@ int ScanDirectoryForPICTResIDs(const char *mansionPath)
     printf("Scanning path for custom Tile/Sprite PICT res IDs... %s \n", folderPath);
     snprintf(scannedPath, sizeof(scannedPath), "%s", mansionPath);
     while ((entryP = readdir(dirP)) != NULL) {
+#ifdef DT_REG
         if (entryP->d_type != DT_REG)
             continue;
+#else
+        if (!MMIsFileInFolder(folderPath, entryP->d_name))
+            continue;
+#endif
         resID = atoi(entryP->d_name);
         if (resID > 0) {
             gValidPICTResIDs[gLastValidPICTResIDIndex++] = (short)resID;

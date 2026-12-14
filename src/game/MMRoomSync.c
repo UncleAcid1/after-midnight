@@ -23,6 +23,7 @@
 
 #include <stddef.h>
 #include <time.h>
+#include <sys/time.h>
 #include "MMGame.h"
 #include "MMProtos.h"
 #include "MMProcTable.h"
@@ -620,6 +621,12 @@ static void TraceRoom(short room)
         return;
 #ifdef MM_PS3
     ms = SDL_GetTicks();                        // no wall clock there: only one computer's file
+#elif defined(_WIN32)
+    {
+        struct timeval tv;
+        gettimeofday(&tv, NULL);
+        ms = tv.tv_sec * 1000.0 + tv.tv_usec / 1000.0;
+    }
 #else
     clock_gettime(CLOCK_REALTIME, &now);
     ms = now.tv_sec * 1000.0 + now.tv_nsec / 1e6;

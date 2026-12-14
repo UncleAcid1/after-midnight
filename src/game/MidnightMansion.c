@@ -15,6 +15,9 @@
 #include <time.h>
 #include <unistd.h>
 #define MM_HAVE_CRASH_LOG 1
+#elif defined(_WIN32)
+#include <io.h>
+#include <signal.h>
 #endif
 
 // ---------------------------------------------------------------------------
@@ -284,6 +287,43 @@ static void StartLog(void)
 }
 #endif
 
+#ifdef _WIN32
+static void WindowsCrashHandler(int sig)
+{
+    fprintf(stderr, "\nThe game crashed (signal %d)\n", sig);
+    fflush(stderr);
+    NetCrashNote();             // (the network logs, as far as they got)
+    signal(sig, SIG_DFL);
+    raise(sig);
+}
+
+/*  A Windows program started from Explorer has no console: what the game prints goes to
+    "After Midnight log.txt" next to the preferences (%APPDATA%\ActionSoft\Midnight Mansion),
+    the last run's kept as "After Midnight log previous.txt", as on the Mac. */
+static void StartWindowsLog(void)
+{
+    char path[1100], old[1100];
+
+    signal(SIGSEGV, WindowsCrashHandler);
+    signal(SIGILL, WindowsCrashHandler);
+    signal(SIGFPE, WindowsCrashHandler);
+    signal(SIGABRT, WindowsCrashHandler);
+    if (_isatty(_fileno(stdout)))
+        return;
+    snprintf(path, sizeof(path), "%s", GetAppSupportPath("After Midnight log.txt"));
+    snprintf(old, sizeof(old), "%s", GetAppSupportPath("After Midnight log previous.txt"));
+    remove(old);
+    rename(path, old);
+        // both into one file, in the order things happened: each appends, unbuffered (Windows
+        // has no line buffering)
+    if (freopen(path, "a", stdout) == NULL)
+        return;
+    setvbuf(stdout, NULL, _IONBF, 0);
+    if (freopen(path, "a", stderr) != NULL)
+        setvbuf(stderr, NULL, _IONBF, 0);
+}
+#endif
+
 int main(int argc, char *argv[])
 {
     SW_UNUSED(argc);
@@ -294,6 +334,9 @@ int main(int argc, char *argv[])
 #ifdef MM_HAVE_CRASH_LOG
     CreateAppSupportDirectories();  // (the log goes there)
     StartLog();
+#elif defined(_WIN32)
+    CreateAppSupportDirectories();
+    StartWindowsLog();
 #endif
     InitVariables();
     Randomize();

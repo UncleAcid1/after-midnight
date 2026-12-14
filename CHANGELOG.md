@@ -108,7 +108,14 @@ the RPCS3 emulator), and plays together with the Mac and Linux versions.
 - Watching a computer play in relay co-op, the PS3 keeps up instead of falling behind.
 - The menus name the PS3's buttons (Cross, Circle, Square, Triangle).
 - A log on the USB flash drive (`After Midnight log.txt`) for reporting problems.
+- The log shows where each frame's time goes (the game, waiting for the RSX, the swap), and a
+  test setting (`MM_PS3_PIPELINE=1`) lets the PS3 make the next frame while the RSX draws.
 - See [docs/PS3.md](docs/PS3.md) for installing it, in RPCS3 and on a PS3.
+
+### Windows (first test version)
+- A Windows version, built by GitHub Actions on every push (a `.zip` to unzip and run), with
+  the whole game, split screen, and LAN and online play with the other versions. Its log is
+  `After Midnight log.txt` next to the saves. See [docs/BUILDING.md](docs/BUILDING.md).
 
 ### Everywhere
 - Relay co-op computes the same game on every computer (the game's own sine, cosine and random
@@ -121,6 +128,8 @@ the RPCS3 emulator), and plays together with the Mac and Linux versions.
   for whose turn it is, and signs whose text fills the board.
 - Random Mansion: a long name is drawn smaller to stay on the sign.
 - Less memory: pictures are no longer kept twice once they are on the graphics card.
+- Network games: once a game has started, a guest ignores a second start or player list from
+  the network (found by sending a guest random and broken messages).
 
 ## After Midnight 1.0
 

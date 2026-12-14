@@ -459,8 +459,8 @@ void ApplyMovieEvent(unsigned char event, Boolean isDown)
 
 void GetKeyEventsFromMovie(void)
 {
-    unsigned char event;
-    Boolean isDown, gotEvent;
+    unsigned char event = 0;
+    Boolean isDown = false, gotEvent;
 
     do {
         gotEvent = GetEventFromMovieFile(&event, &isDown);
@@ -1005,7 +1005,11 @@ Boolean DoesProfileAlreadyExist(const char *playerName)
     if (dir == NULL)
         return false;
     while ((entry = readdir(dir)) != NULL) {
+#ifdef DT_REG
         if (entry->d_type == DT_REG && strcmp(entry->d_name, playerName) == 0) {
+#else
+        if (strcmp(entry->d_name, playerName) == 0 && MMIsFileInFolder(GetPlayerProfilePath(NULL), entry->d_name)) {
+#endif
             exists = true;
             break;
         }

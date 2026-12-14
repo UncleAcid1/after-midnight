@@ -36,6 +36,9 @@
 #elif defined(MM_PS3)
 #include "PS3Net.h"                          // the PS3's sockets, with what PSL1GHT lacks
 #define MM_HAVE_SOCKETS 1
+#elif defined(_WIN32)
+#include "WinNet.h"                          // Winsock, looking like BSD sockets
+#define MM_HAVE_SOCKETS 1
 #endif
 
 #define kLobbyProto         1
