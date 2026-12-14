@@ -47,7 +47,7 @@ for path in "$PWD/extras/Custom Mansions"/*; do
     name="$(basename "$path")"
     case "$name" in
         *.zip|*.ZIP) name="${name%.*}" ;;
-        *.*) continue ;;        # (a README)
+        *) [ -d "$path" ] || continue ;;        # (a README)
     esac
     run MM_DEBUG_CUSTOM "$name" "$(printf '%s' "$name" | tr '/\\:' '___')"
 done
