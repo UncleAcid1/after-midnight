@@ -32,14 +32,14 @@
 
 enum { kPhaseRising, kPhaseMenu, kPhaseSinking };
 enum { kModeRelay, kModeTwin, kModePhantoms, kNumModes };
-enum { kViewGames, kViewLobby, kViewOnline, kViewFriends };
+enum { kViewGames, kViewLobby, kViewOnline };
 
 /// What each row on the right does.
 enum {
     kRowHeader, kRowLocalGame, kRowFoundGame, kRowHost, kRowJoinAddress, kRowSearching,
     kRowPlayer, kRowAddPlayer, kRowRemovePlayer, kRowChooseMansion, kRowCustomMansion, kRowBackToGames,
     kRowGoOnline, kRowOnlineGame, kRowHostPublic, kRowHostPrivate, kRowJoinCode, kRowGoFriends, kRowLobbyAddress,
-    kRowAddFriend, kRowMoveID, kRowFriend, kRowRecent, kRowBackToOnline, kRowInfo, kRowContinueSave, kRowControllers
+    kRowFriend, kRowInfo, kRowContinueSave, kRowControllers
 };
 
 typedef struct ModeInfo {
@@ -103,8 +103,6 @@ static struct {
     int         numOnline;
     OnlineFriend friends[kMaxOnlineFriends];
     int         numFriends;
-    OnlineFriend recent[8];
-    int         numRecent;
     MultiSaveInfo saves[3];     ///< the lobby's players' saved games (Co-op)
     int         numSaves;
     char        savesKey[400];
@@ -805,7 +803,7 @@ static void StartNetworkGame(int rowKind, const char *address)
         SWSetPostDrawCallBack(gSpriteWorldP, MultiplayerScreenPostDraw);
         SetMMEventCallback(MPEventCallback);
         NetBrowseStart();
-        if (gMP.view == kViewOnline || gMP.view == kViewFriends)
+        if (gMP.view == kViewOnline)
             OnlineBrowse(true);
         return;
     }
@@ -889,41 +887,15 @@ static void ShowView(int view)
     gMP.view = view;
     gMP.row = 0;
     gMP.field = 0;
-    if (view == kViewOnline || view == kViewFriends)
+    if (view == kViewOnline)
         OnlineBrowse(true);
     else
         OnlineDisconnect();
 }
 
-/// A friend in the list: join their game, or let them go.
-static void FriendChosen(const OnlineFriend *f)
-{
-    OnlineFriendStatus st;
-    const char *choices[3];
-    char title[120];
-    int n = 0, joinChoice = -1, removeChoice, choice;
-
-    if (OnlineFriendStatusFor(f->id, &st) && st.code[0]) {
-        joinChoice = n;
-        choices[n++] = "Join their game";
-    }
-    removeChoice = n;
-    choices[n++] = "Remove from friends";
-    choices[n++] = "Cancel";
-    snprintf(title, sizeof(title), "%s  (%s)", f->name, f->id);
-    choice = AskChoice(title, choices, n);
-    if (choice == joinChoice && joinChoice >= 0) {
-        snprintf(gJoin.code, sizeof(gJoin.code), "%s", st.code);
-        gJoin.hostID[0] = 0;
-        StartNetworkGame(kRowFriend, NULL);
-    } else if (choice == removeChoice) {
-        OnlineRemoveFriend(f->id);
-    }
-}
-
 static void ActivateRow(Row *r)
 {
-    char text[64], norm[16];
+    char text[64];
 
     switch (r->kind) {
         case kRowGoOnline:
@@ -948,9 +920,16 @@ static void ActivateRow(Row *r)
                 StartNetworkGame(kRowJoinCode, NULL);
             }
             break;
-        case kRowGoFriends:
-            ShowView(kViewFriends);
+        case kRowGoFriends: {       // Players & Friends, where a friend's game can be joined
+            char code[32];
+            if (RunFriendsScreen(true, code, sizeof(code))) {
+                snprintf(gJoin.code, sizeof(gJoin.code), "%s", code);
+                gJoin.hostID[0] = 0;
+                StartNetworkGame(kRowFriend, NULL);
+            } else
+                OnlineBrowse(true);
             break;
+        }
         case kRowLobbyAddress: {
             char address[200];
             snprintf(address, sizeof(address), "%s", OnlineLobbyAddress());
@@ -961,51 +940,6 @@ static void ActivateRow(Row *r)
             }
             break;
         }
-        case kRowAddFriend:
-            text[0] = 0;
-            if (EnterText("Your friend's code (like ABCD-EFGH-JKLM):", text, 20)) {
-                if (!OnlineNormalizeID(text, norm))
-                    ShowNote("That isn't a friend code: it's 12 letters and digits.");
-                else if (strcmp(norm, OnlineMyID()) == 0)
-                    ShowNote("That's your own code.");
-                else if (OnlineAddFriend(norm, NULL)) {
-                    ShowNote("Friend added: their name shows once they're online.");
-                    OnlineBrowse(true);         // their status, now
-                }
-            }
-            break;
-        case kRowMoveID: {
-            char profile[256];
-            text[0] = 0;
-            SWCopyPascalStringToCString((ConstStringPtr)gCurrentPlayerName, profile);
-            if (EnterText("Your code from the other computer (like ABCD-EFGH-JKLM):", text, 20)) {
-                if (!OnlineNormalizeID(text, norm))
-                    ShowNote("That isn't a friend code: it's 12 letters and digits.");
-                else if (strcmp(norm, OnlineMyID()) == 0)
-                    ShowNote("That's already your code on this computer.");
-                else if (OnlineSetProfileID(profile, norm)) {
-                    snprintf(text, sizeof(text), "This profile's code is now %s. To play your team saves here, "
-                             "copy the \"Multiplayer Saves\" folder from the other computer too.", norm);
-                    ShowNote(text);
-                    OnlineDisconnect();         // (the lobby hears the new code)
-                    OnlineBrowse(true);
-                }
-            }
-            break;
-        }
-        case kRowFriend:
-            FriendChosen(&gMP.friends[r->arg]);
-            break;
-        case kRowRecent:
-            if (OnlineAddFriend(gMP.recent[r->arg].id, gMP.recent[r->arg].name)) {
-                snprintf(text, sizeof(text), "%.40s is a friend now.", gMP.recent[r->arg].name);
-                ShowNote(text);
-                OnlineBrowse(true);
-            }
-            break;
-        case kRowBackToOnline:
-            ShowView(kViewOnline);
-            break;
         case kRowContinueSave:
             ContinueLocalSave(r->arg);
             break;
@@ -1189,44 +1123,6 @@ static void BuildOnlineRows(void)
     AddRow(kRowBackToGames, 0, "Back to the games", NULL);
 }
 
-static void BuildFriendRows(void)
-{
-    char text[160], detail[160];
-    OnlineFriendStatus st;
-    int i, shown;
-
-    snprintf(text, sizeof(text), "Your friend code:  %s", OnlineMyID());
-    AddRow(kRowInfo, 0, text, "Give it to friends so they can add you");
-    AddRow(kRowAddFriend, 0, "Add a friend by their code...", NULL);
-    AddRow(kRowMoveID, 0, "Use my code from another computer...", "Your friends and team saves find you again");
-    AddRow(kRowHeader, 0, "Friends", NULL);
-    gMP.numFriends = OnlineGetFriends(gMP.friends, kMaxOnlineFriends);
-    for (i = 0, shown = 0; i < gMP.numFriends && shown < 5; i++, shown++) {
-        OnlineFriend *f = &gMP.friends[i];
-        Boolean known = OnlineFriendStatusFor(f->id, &st);
-        if (known && st.name[0] && (strcmp(f->name, "Friend") == 0 || strcmp(f->name, st.name) != 0)) {
-            OnlineAddFriend(f->id, st.name);        // they're online: their name
-            snprintf(f->name, sizeof(f->name), "%s", st.name);
-        }
-        if (!OnlineIsReady())
-            snprintf(detail, sizeof(detail), "%s", f->id);
-        else if (known && st.online && st.code[0])
-            snprintf(detail, sizeof(detail), "Online, hosting a game: join it");
-        else
-            snprintf(detail, sizeof(detail), "%s", known && st.online ? "Online" : "Offline");
-        AddRow(kRowFriend, i, f->name, detail);
-    }
-    if (gMP.numFriends == 0)
-        AddRow(kRowSearching, 0, "No friends added yet", NULL);
-    gMP.numRecent = OnlineGetRecentPlayers(gMP.recent, 8);
-    if (gMP.numRecent > 0) {
-        AddRow(kRowHeader, 0, "Played with lately", NULL);
-        for (i = 0; i < gMP.numRecent && i < 2; i++)
-            AddRow(kRowRecent, i, gMP.recent[i].name, "Add as a friend");
-    }
-    AddRow(kRowBackToOnline, 0, "Back", NULL);
-}
-
 static void BuildRows(void)
 {
     static const char *modeNames[] = { "Co-op", "Ghost Race", "Arcade Split Screen" };
@@ -1259,8 +1155,6 @@ static void BuildRows(void)
         }
     } else if (gMP.view == kViewOnline) {
         BuildOnlineRows();
-    } else if (gMP.view == kViewFriends) {
-        BuildFriendRows();
     } else {
         AddRow(kRowHeader, 0, "Who plays", NULL);
         for (i = 0; i < gMP.numPlayers; i++)
@@ -1377,9 +1271,7 @@ static void HandleMenuInput(void)
     }
 
     if (presses & kPadBack) {
-        if (gMP.view == kViewFriends) {
-            ShowView(kViewOnline);
-        } else if (gMP.view == kViewLobby || gMP.view == kViewOnline) {
+        if (gMP.view == kViewLobby || gMP.view == kViewOnline) {
             ShowView(kViewGames);
         } else {
             LeaveToTitle();
@@ -1576,7 +1468,7 @@ void HandleMultiplayerScreenCallback(void)
                 JoinAcceptedInvite();
                 break;
             }
-            if (gMP.view == kViewOnline || gMP.view == kViewFriends)
+            if (gMP.view == kViewOnline)
                 OnlinePoll();
             BuildRows();
             HandleMenuInput();
@@ -1861,7 +1753,7 @@ static void DrawWindow(float alpha)
     Frame(kWindowLeft + 10, kWindowTop + 10, kWindowRight - 10, kWindowBottom - 10, 2, 0.84f, 0.67f, 0.34f,
           alpha * 0.5f);
     Text(gMP.titleFont, 44, gMP.view == kViewGames ? "Games" : gMP.view == kViewOnline ? "Online" :
-         gMP.view == kViewFriends ? "Friends" : kModes[gMP.mode].title, (kWindowLeft + kWindowRight) / 2,
+         kModes[gMP.mode].title, (kWindowLeft + kWindowRight) / 2,
          kWindowTop + 62, 1, 1.0f, 0.85f, 0.32f, alpha);
     Fill(kWindowLeft + 40, kWindowTop + 80, kWindowRight - 40, kWindowTop + 82, 0.84f, 0.67f, 0.34f, alpha * 0.6f);
 

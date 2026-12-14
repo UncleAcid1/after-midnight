@@ -38,7 +38,7 @@ enum { kStyleGreen, kStyleBlue, kStyleOrange, kStyleGray, kStyleRed, kStyleGold 
 enum {
     kIDClose = 1, kIDTabFriends, kIDTabPlayed, kIDChangePicture, kIDRemovePicture, kIDCopyCode, kIDPagePrev,
     kIDPageNext, kIDAddByCode, kIDConfirmYes, kIDConfirmNo, kIDBack, kIDLookAgain, kIDRotate, kIDSave,
-    kIDZoomIn, kIDZoomOut, kIDCropArea, kIDSlider,
+    kIDZoomIn, kIDZoomOut, kIDCropArea, kIDSlider, kIDUseOldCode,
     kIDCardButton = 0x100, kIDCardRemove = 0x200, kIDPhoto = 0x300, kIDDropZone = 0x400
 };
 #define KIND(id)    ((id) & 0xff00)
@@ -896,6 +896,21 @@ static void DrawFooter(const char *pc, const char *pad, float alpha)
 #endif
 }
 
+/// A small text link (centred on x), underlined when lit.
+static void Link(int id, float x, float y, const char *label, Color litColor, float alpha)
+{
+    float w = TextWidth(gFS.font, 14, label);
+    Rect r = R(x - w / 2 - 8, y - 21, x + w / 2 + 8, y + 9);
+    Boolean lit = Lit(id);
+
+    AddTarget(id, r, true);
+    if (Focused(id))
+        FocusRing(Inset(r, 3), 10, alpha * 0.6f);
+    Text(14, label, x, y, 1, Alpha(lit ? litColor : kInkSoft, alpha));
+    if (lit)
+        Fill(R(x - w / 2, y + 3, x + w / 2, y + 4), Alpha(litColor, alpha));
+}
+
 static void DrawProfileCard(float alpha)
 {
     Rect card = R(124, 190, 446, 842), polaroid, photo;
@@ -965,16 +980,12 @@ static void DrawProfileCard(float alpha)
     Button(kIDChangePicture, R(160, 720, 410, 776), PictureIsOwnPicture(myID) ? "Change Picture" : "Add a Picture",
            kStyleGreen, true, alpha, 20);
     if (PictureIsOwnPicture(myID)) {
-        Rect link = R(210, 788, 360, 818);
-        Boolean lit = Lit(kIDRemovePicture);
-        AddTarget(kIDRemovePicture, link, true);
-        if (Focused(kIDRemovePicture))
-            FocusRing(Inset(link, 3), 10, alpha * 0.6f);
-        Text(14, "Remove picture", 285, 809, 1, Alpha(lit ? Hex(0xb03a2e) : kInkSoft, alpha));
-        if (lit)
-            Fill(R(232, 812, 338, 813), Alpha(Hex(0xb03a2e), alpha));
-    } else if (PicturesUploadError()[0]) {
-        TextAt(gFS.font, 12, PicturesUploadError(), 285, 809, 1, Alpha(Hex(0xb03a2e), alpha), 0, 280);
+        Link(kIDRemovePicture, 215, 809, "Remove picture", Hex(0xb03a2e), alpha);
+        Link(kIDUseOldCode, 355, 809, "Moved computers?", Hex(0x5a3a8e), alpha);
+    } else {
+        Link(kIDUseOldCode, 285, 809, "Moved from another computer?", Hex(0x5a3a8e), alpha);
+        if (PicturesUploadError()[0])
+            TextAt(gFS.font, 12, PicturesUploadError(), 285, 834, 1, Alpha(Hex(0xb03a2e), alpha), 0, 280);
     }
 }
 
@@ -1840,6 +1851,23 @@ static void Activate(int id)
             PictureRemoveOwn(myID);
             Toast("Your picture is gone: you're your character again");
             break;
+        case kIDUseOldCode: {
+            char profile[256];
+            text[0] = 0;
+            SWCopyPascalStringToCString((ConstStringPtr)gCurrentPlayerName, profile);
+            if (AskText("Your friend code from the other computer (like ABCD-EFGH-JKLM):", text, 20)) {
+                if (!OnlineNormalizeID(text, norm))
+                    Toast("That isn't a friend code: it's 12 letters and digits");
+                else if (strcmp(norm, myID) == 0)
+                    Toast("That's already your code on this computer");
+                else if (OnlineSetProfileID(profile, norm)) {
+                    Toast("Done! For your team saves, copy the Multiplayer Saves folder too");
+                    OnlineDisconnect();         // (the lobby hears the new code)
+                    OnlineBrowse(true);
+                }
+            }
+            break;
+        }
         case kIDCopyCode:
             SDL_SetClipboardText(myID);
             Toast("Your code is copied: paste it to a friend");
